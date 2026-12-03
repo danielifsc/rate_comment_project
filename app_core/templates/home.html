@@ -3,11 +3,11 @@
 {% block title %}Análise de Texto Inserido{% endblock %}
 
 {% block content %}
-  <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
     <div>
-      <h2 class="mb-1 fw-bold">Análise de Sentimento de Texto</h2>
+      <h2 class="mb-1 fw-bold">Análise de Sentimento de Texto Inserido</h2>
       <p class="text-muted mb-0">
-        Avalia o comentário original e após tokenização, stop words, lematização e stemming.
+        Avalia o comentário original e após o pipeline de tokenização, stop words, negações e léxico calibrado.
       </p>
     </div>
     <a href="{% url 'app_core:analise_csv' %}" class="btn btn-outline-secondary">
@@ -21,19 +21,17 @@
       <form method="POST">
         {% csrf_token %}
         <div class="mb-3">
-          <label for="comment_text" class="form-label fw-semibold">Digite seu comentário sobre o livro:</label>
+          <label for="comment_text" class="form-label fw-bold">Digite seu comentário sobre o livro:</label>
           <textarea
             class="form-control"
             id="comment_text"
             name="comment_text"
             rows="4"
-            placeholder="Ex: This book was absolutely amazing! Highly recommended."
+            placeholder="Ex: This book was absolutely amazing! A true page-turner."
             required
           >{{ comment }}</textarea>
         </div>
-        <div class="d-flex justify-content-end">
-          <button type="submit" class="btn btn-primary px-4">Analisar Sentimento</button>
-        </div>
+        <button type="submit" class="btn btn-primary">Analisar Sentimento</button>
       </form>
     </div>
   </div>
@@ -42,37 +40,35 @@
     <!-- Resultado Não Processado -->
     <div class="card card-modern mb-4">
       <div class="card-header d-flex justify-content-between align-items-center">
-        <h6 class="mb-0 fw-bold text-primary">1. Resultado da Avaliação (Texto Original)</h6>
+        <h5 class="mb-0 fw-bold">1. Resultado da Avaliação (Texto Original / VADER Nativo)</h5>
         <span class="badge badge-pill-soft {% if result.sentiment_normal == 'Positivo' %}badge-soft-pos{% elif result.sentiment_normal == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
           {{ result.sentiment_normal }}
         </span>
       </div>
       <div class="card-body">
-        <p class="text-secondary mb-3">
-          <strong class="text-dark">Comentário analisado:</strong> "{{ result.original_text }}"
-        </p>
+        <p class="mb-3"><strong>Comentário analisado:</strong> "{{ result.original_text }}"</p>
         <div class="row text-center g-3">
-          <div class="col-6 col-md-3">
+          <div class="col-md-3">
             <div class="metric-tile">
               <small class="text-muted d-block mb-1">Positivo</small>
               <strong class="fs-5 text-success">{{ result.scores_normal.pos }}</strong>
             </div>
           </div>
-          <div class="col-6 col-md-3">
+          <div class="col-md-3">
             <div class="metric-tile">
               <small class="text-muted d-block mb-1">Neutro</small>
               <strong class="fs-5 text-secondary">{{ result.scores_normal.neu }}</strong>
             </div>
           </div>
-          <div class="col-6 col-md-3">
+          <div class="col-md-3">
             <div class="metric-tile">
               <small class="text-muted d-block mb-1">Negativo</small>
               <strong class="fs-5 text-danger">{{ result.scores_normal.neg }}</strong>
             </div>
           </div>
-          <div class="col-6 col-md-3">
-            <div class="metric-tile-highlight">
-              <small class="opacity-75 d-block mb-1">Compound (Global)</small>
+          <div class="col-md-3">
+            <div class="metric-tile metric-tile-highlight">
+              <small class="d-block opacity-75 mb-1">Compound (Global)</small>
               <strong class="fs-5">{{ result.scores_normal.compound }}</strong>
             </div>
           </div>
@@ -83,40 +79,47 @@
     <!-- Resultado Processado -->
     <div class="card card-modern mb-4">
       <div class="card-header d-flex justify-content-between align-items-center">
-        <h6 class="mb-0 fw-bold text-success">2. Resultado Pós-Processamento (Palavras Únicas)</h6>
+        <h5 class="mb-0 fw-bold">2. Resultado Pós-Processamento (Termos Extraídos)</h5>
         <span class="badge badge-pill-soft {% if result.sentiment_processado == 'Positivo' %}badge-soft-pos{% elif result.sentiment_processado == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
           {{ result.sentiment_processado }}
         </span>
       </div>
       <div class="card-body">
-        <p class="mb-3">
-          <strong>Radicais extraídos:</strong> <code>{{ result.texto_limpo }}</code>
-        </p>
+        <p class="mb-3"><strong>Texto pré-processado:</strong> <code>{{ result.texto_limpo }}</code></p>
 
-        <h6 class="fw-bold text-secondary small text-uppercase mb-2">Comparativo nos 3 Métodos</h6>
+        <h6 class="fw-bold mt-3 mb-2">Comparativo nos 4 Métodos para este Texto:</h6>
         <div class="row text-center g-3 mb-4">
-          <div class="col-md-4">
+          <div class="col-md-3">
             <div class="metric-tile">
-              <small class="text-muted text-uppercase d-block mb-1">VADER</small>
-              <strong class="fs-4 d-block mb-1">{{ result.comparativo_metodos.vader.score }}</strong>
+              <small class="text-muted text-uppercase fw-semibold d-block mb-2">VADER Nativo</small>
+              <strong class="fs-5 d-block mb-2">{{ result.comparativo_metodos.vader.score }}</strong>
               <span class="badge badge-pill-soft {% if result.comparativo_metodos.vader.rotulo == 'Positivo' %}badge-soft-pos{% elif result.comparativo_metodos.vader.rotulo == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
                 {{ result.comparativo_metodos.vader.rotulo }}
               </span>
             </div>
           </div>
-          <div class="col-md-4">
+          <div class="col-md-3">
             <div class="metric-tile">
-              <small class="text-muted text-uppercase d-block mb-1">Bag of Words</small>
-              <strong class="fs-4 d-block mb-1">{{ result.comparativo_metodos.bow.score }}</strong>
+              <small class="text-muted text-uppercase fw-semibold d-block mb-2">VADER + Reg. Logística</small>
+              <strong class="fs-5 d-block mb-2">{{ result.comparativo_metodos.vader_lr.score }}</strong>
+              <span class="badge badge-pill-soft {% if result.comparativo_metodos.vader_lr.rotulo == 'Positivo' %}badge-soft-pos{% elif result.comparativo_metodos.vader_lr.rotulo == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
+                {{ result.comparativo_metodos.vader_lr.rotulo }}
+              </span>
+            </div>
+          </div>
+          <div class="col-md-3">
+            <div class="metric-tile">
+              <small class="text-muted text-uppercase fw-semibold d-block mb-2">Bag of Words</small>
+              <strong class="fs-5 d-block mb-2">{{ result.comparativo_metodos.bow.score }}</strong>
               <span class="badge badge-pill-soft {% if result.comparativo_metodos.bow.rotulo == 'Positivo' %}badge-soft-pos{% elif result.comparativo_metodos.bow.rotulo == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
                 {{ result.comparativo_metodos.bow.rotulo }}
               </span>
             </div>
           </div>
-          <div class="col-md-4">
+          <div class="col-md-3">
             <div class="metric-tile">
-              <small class="text-muted text-uppercase d-block mb-1">TF-IDF + Bigramas</small>
-              <strong class="fs-4 d-block mb-1">{{ result.comparativo_metodos.tfidf.score }}</strong>
+              <small class="text-muted text-uppercase fw-semibold d-block mb-2">TF-IDF</small>
+              <strong class="fs-5 d-block mb-2">{{ result.comparativo_metodos.tfidf.score }}</strong>
               <span class="badge badge-pill-soft {% if result.comparativo_metodos.tfidf.rotulo == 'Positivo' %}badge-soft-pos{% elif result.comparativo_metodos.tfidf.rotulo == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
                 {{ result.comparativo_metodos.tfidf.rotulo }}
               </span>
@@ -125,8 +128,8 @@
         </div>
 
         {% if result.palavras_detalhes %}
-          <h6 class="fw-bold text-secondary small text-uppercase mb-2">Palavras Únicas e Polaridade Léxica</h6>
-          <div class="d-flex flex-wrap gap-2">
+          <h6 class="fw-bold mb-2">Termos Extraídos e Polaridade Léxica:</h6>
+          <div class="d-flex flex-wrap gap-2 mt-2">
             {% for item in result.palavras_detalhes %}
               <span class="badge badge-pill-soft {% if item.polaridade > 0 %}badge-soft-pos{% elif item.polaridade < 0 %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
                 {{ item.palavra }} ({{ item.polaridade }})

@@ -1,8 +1,6 @@
 import base64
 import io
 import re
-import string
-from pathlib import Path
 
 import matplotlib
 matplotlib.use('Agg')
@@ -11,923 +9,705 @@ import nltk
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from django.conf import settings
-from django.http import FileResponse, Http404
+from django.http import Http404, StreamingHttpResponse
 from django.shortcuts import render
-from nltk.corpus import stopwords
 from nltk.sentiment.vader import SentimentIntensityAnalyzer
-from nltk.stem import WordNetLemmatizer
-from nltk.tokenize import word_tokenize
-from scipy.sparse import csr_matrix, hstack
 from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score
-from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, balanced_accuracy_score
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import Normalizer
 from wordcloud import WordCloud
 
 from .models import Avaliacao
 
-# Download seguro dos pacotes NLTK
-nltk_packages = {
-    'vader_lexicon': 'sentiment/vader_lexicon.zip',
-    'punkt': 'tokenizers/punkt',
-    'punkt_tab': 'tokenizers/punkt_tab',
-    'stopwords': 'corpora/stopwords',
-    'wordnet': 'corpora/wordnet',
-}
-for package, resource_path in nltk_packages.items():
-    try:
-        nltk.data.find(resource_path)
-    except LookupError:
-        nltk.download(package, quiet=True)
+# Download seguro apenas do léxico VADER
+try:
+    nltk.data.find('sentiment/vader_lexicon.zip')
+except LookupError:
+    nltk.download('vader_lexicon', quiet=True)
 
 sia = SentimentIntensityAnalyzer()
-
-# Expansão do léxico VADER com termos frequentes em resenhas de livros
+# Léxico expandido com termos literários (com hífen para texto bruto e sem hífen para texto limpo)
 sia.lexicon.update({
-    'page-turner': 2.8,
-    'pageturner': 2.8,
-    'masterpiece': 3.4,
-    'unputdownable': 3.0,
-    'must-read': 2.7,
-    'mustread': 2.7,
-    'well-written': 2.5,
-    'gripping': 2.4,
-    'captivating': 2.6,
-    'insightful': 2.3,
-    'engrossing': 2.5,
-    'compelling': 2.3,
-    'predictable': -1.8,
-    'cliche': -1.9,
-    'overrated': -2.0,
-    'dull': -1.9,
-    'unreadable': -2.8,
-    'slow-paced': -1.4,
-    'disappointing': -2.2,
-    'disappointment': -2.3,
-    'mediocre': -1.6,
-    'waste': -2.2,
-    'boring': -2.1,
-    'useless': -2.4,
-    'tedious': -2.0,
-    'confusing': -1.6,
-    'skip': -1.5,
-    'okay': 0.3,
-    'ok': 0.3,
-    'average': 0.1,
-    'decent': 0.6,
+    'page-turner': 2.8, 'pageturner': 2.8,
+    'must-read': 2.7, 'mustread': 2.7,
+    'well-written': 2.5, 'wellwritten': 2.5,
+    'slow-paced': -1.4, 'slowpaced': -1.4,
+    'masterpiece': 3.4, 'unputdownable': 3.0,
+    'gripping': 2.4, 'captivating': 2.6, 'insightful': 2.3,
+    'predictable': -1.8, 'cliche': -1.9, 'overrated': -2.0,
+    'dull': -1.9, 'unreadable': -2.8, 'disappointing': -2.2,
+    'mediocre': -1.6, 'waste': -2.2, 'boring': -2.1, 'useless': -2.4,
 })
 
-lemmatizer = WordNetLemmatizer()
-
-palavras_negacao = {
-    'no', 'not', 'nor', 'neither', 'never', 'none', 'isn', 'isnt',
-    'wasn', 'wasnt', 'aren', 'arent', 'weren', 'werent', 'don', 'dont',
-    'didn', 'didnt', 'doesn', 'doesnt', 'haven', 'havent', 'hasn', 'hasnt',
-    'hadn', 'hadnt', 'won', 'wont', 'wouldn', 'wouldnt', 'shouldn', 'shouldnt',
-    'can', 'cannot', 'cant', 'couldn', 'couldnt', 'mustn', 'mustnt', 'nt',
+NEGACOES = {
+    'no', 'not', 'nor', 'neither', 'never', 'none', 'cannot',
+    'cant', 'wont', 'dont', 'didnt', 'doesnt', 'isnt', 'wasnt',
 }
-palavras_de_sentimento = palavras_negacao | {'but', 'however', 'though', 'although', 'yet'}
 
-stop_words = set(stopwords.words('english'))
-stop_words_custom = stop_words - palavras_de_sentimento
+STOP_WORDS = {
+    'the', 'and', 'is', 'in', 'to', 'of', 'it', 'that', 'was', 'for', 'on',
+    'with', 'as', 'this', 'by', 'be', 'are', 'at', 'or', 'from', 'an', 'have',
+    'has', 'had', 'he', 'she', 'they', 'we', 'you', 'i', 'my', 'his', 'her',
+    'their', 'our', 'your', 'me', 'him', 'them', 'us', 'who', 'which', 'what',
+    'when', 'where', 'why', 'how', 'all', 'any', 'both', 'each', 'few', 'more',
+    'most', 'other', 'some', 'such', 'only', 'own', 'same', 'so', 'than', 'too',
+    'very', 'just', 'now', 'about', 'above', 'after', 'again', 'against', 'am',
+    'because', 'been', 'before', 'being', 'below', 'between', 'during', 'into',
+    'its', 'itself', 'off', 'once', 'out', 'over', 'then', 'there', 'these',
+    'those', 'through', 'under', 'until', 'up', 'while',
+} - NEGACOES
 
 REQUIRED_COLUMNS = {
-    'id_evaluation',
-    'title',
-    'price',
-    'user_id',
-    'profile_name',
-    'review_helpfulness',
-    'review_score',
-    'review_time',
-    'review_summary',
-    'review_text',
+    'id_evaluation', 'title', 'price', 'user_id', 'profile_name',
+    'review_helpfulness', 'review_score', 'review_time',
+    'review_summary', 'review_text',
 }
 
-# Vocabulário máximo de termos/N-gramas únicos por CSV exportado
-MAX_FEATURES = 3500
-EXPORT_DIR = Path(settings.BASE_DIR) / 'media' / 'exports'
+# Codificação numérica das classes para compatibilidade total com class_weight no scikit-learn
+CLASSE_PARA_ID = {'Negativo': 0, 'Neutro': 1, 'Positivo': 2}
+ID_PARA_CLASSE = np.array(['Negativo', 'Neutro', 'Positivo'])
+PESOS_CLASSES = {0: 1.6, 1: 2.0, 2: 1.0}
 
+MAX_FEATURES = 1500
 EXPORT_FILENAMES = {
-    'vader': 'analise_1_vader.csv',
-    'bow': 'analise_2_bag_of_words.csv',
-    'tfidf': 'analise_3_tfidf.csv',
+    'vader': 'analise_1_vader_nativo.csv',
+    'vader_lr': 'analise_2_vader_reg_logistica.csv',
+    'bow': 'analise_3_bag_of_words.csv',
+    'tfidf': 'analise_4_tfidf.csv',
 }
 
-# Cache em memória do pipeline TF-IDF + N-gramas treinado para reutilizar na view home
-MODELO_TFIDF_TREINADO = {
-    'vec_summary': None,
-    'vec_text': None,
-    'classifier': None,
-}
+# Caches leves em memória (matrizes esparsas para CSV e pipelines treinados para a Home)
+CACHE_EXPORTACAO = {}
+MODELOS_HOME = {'vader_lr': None, 'bow': None, 'tfidf': None}
 
 
 # ==============================================================================
-# 1. PRÉ-PROCESSAMENTO SEM PERDA SEMÂNTICA E EXTRAÇÃO DE SINAIS SINTÁTICOS
+# 1. PRÉ-PROCESSAMENTO VETORIZADO E FUNÇÕES AUXILIARES
 # ==============================================================================
 
-def normalizar_contracoes(text):
-    text = text.lower()
-    text = re.sub(r"n't\b", ' not', text)
-    text = re.sub(r"'re\b", ' are', text)
-    text = re.sub(r"'ve\b", ' have', text)
-    text = re.sub(r"'ll\b", ' will', text)
-    text = re.sub(r"'d\b", ' would', text)
-    text = re.sub(r"'m\b", ' am', text)
-    return text
+def limpar_series_texto(series):
+    """Normaliza contrações, une compostos com hífen e remove stop words mantendo negações."""
+    s = series.fillna('').astype(str).str.lower()
+    s = s.str.replace(r"n't\b", ' not', regex=True)
+    s = s.str.replace(r'(?<=[a-z])-(?=[a-z])', '', regex=True)
+    s = s.str.replace(r'[^a-z\s]', ' ', regex=True)
+    return s.apply(lambda t: ' '.join(w for w in t.split() if len(w) > 1 and w not in STOP_WORDS))
 
 
-def pre_processamento(text, mapa_polaridade=None):
-    """
-    Executa normalização de contrações, limpeza, tokenização, remoção seletiva de
-    stop words e lematização (sem stemming destrutivo, preservando distinções
-    como 'useful' vs 'useless'). Registra valências VADER e inversão por negação.
-    """
-    if not text or not isinstance(text, str):
-        return ''
+def limpar_texto_unico(text):
+    return limpar_series_texto(pd.Series([text])).iloc[0]
 
-    text = normalizar_contracoes(text)
-    text = re.sub(f'[{re.escape(string.punctuation)}]', ' ', text)
-    text = re.sub(r'[^a-z\s]', ' ', text)
 
-    tokens = word_tokenize(text)
-    tokens_filtrados = []
-    lemas = []
+def rotular_score(score, pos=0.05, neg=-0.05):
+    return 'Positivo' if score >= pos else ('Negativo' if score <= neg else 'Neutro')
 
-    for word in tokens:
-        if word in stop_words_custom or len(word) <= 1:
+
+def rotular_nota_real(nota):
+    if pd.isna(nota):
+        return 'Indefinido'
+    return 'Negativo' if nota <= 2 else ('Neutro' if nota == 3 else 'Positivo')
+
+
+# ==============================================================================
+# 2. VIEW HOME (ANÁLISE DE TEXTO DIGITADO)
+# ==============================================================================
+
+def _extrair_termos_e_polaridades(tokens):
+    """Agrupa bigramas de negação (ex.: 'not good' -> -1.406) e consulta o sia.lexicon."""
+    termos = []
+    vistas = set()
+    i = 0
+
+    while i < len(tokens):
+        w = tokens[i]
+        if w in NEGACOES and i + 1 < len(tokens):
+            prox = tokens[i + 1]
+            bigrama = f'{w} {prox}'
+            val_prox = sia.lexicon.get(prox, 0.0)
+            pol = round(-val_prox * 0.74, 4) if val_prox != 0.0 else -0.75
+            if bigrama not in vistas:
+                termos.append((bigrama, pol))
+                vistas.add(bigrama)
+            i += 2
             continue
 
-        lema = lemmatizer.lemmatize(word)
-        valencia = sia.lexicon.get(lema, sia.lexicon.get(word, 0.0))
+        if w not in vistas:
+            termos.append((w, round(float(sia.lexicon.get(w, 0.0)), 4)))
+            vistas.add(w)
+        i += 1
 
-        tokens_filtrados.append((word, lema, valencia))
-        lemas.append(lema)
-
-        if mapa_polaridade is not None and valencia != 0.0 and lema not in mapa_polaridade:
-            mapa_polaridade[lema] = valencia
-
-    # Mapeia bigramas com inversão de negação (ex.: "not" + "good" -> -0.74 * valência)
-    if mapa_polaridade is not None:
-        for i in range(1, len(tokens_filtrados)):
-            word_ant, lema_ant, _ = tokens_filtrados[i - 1]
-            _, lema_atual, val_atual = tokens_filtrados[i]
-
-            if word_ant in palavras_negacao or lema_ant in palavras_negacao:
-                bigrama = f'{lema_ant} {lema_atual}'
-                if bigrama not in mapa_polaridade:
-                    mapa_polaridade[bigrama] = (
-                        round(-val_atual * 0.74, 4) if val_atual != 0.0 else -0.75
-                    )
-
-    return ' '.join(lemas)
+    return termos
 
 
-def extrair_sinais_auxiliares(resumos_brutos, textos_brutos):
-    """
-    Extrai sinais sintáticos e o score composto nativo do VADER (que preserva
-    pontuação, caixa alta, intensificadores e conjunções adversativas como 'but').
-    """
-    n = len(textos_brutos)
-    features = np.zeros((n, 6), dtype=np.float32)
+def _garantir_modelos_home():
+    """Carrega e treina VADER+LR, BoW e TF-IDF a partir do banco se a Home abrir antes do CSV."""
+    if all(MODELOS_HOME.values()):
+        return
 
-    for i, (res, txt) in enumerate(zip(resumos_brutos, textos_brutos)):
-        res_s = str(res) if pd.notna(res) else ''
-        txt_s = str(txt) if pd.notna(txt) else ''
-        full_s = f'{res_s}. {txt_s}'.strip()
+    qs = Avaliacao.objects.all().values('review_summary', 'review_text', 'review_score')[:15000]
+    df_db = pd.DataFrame(list(qs))
+    if df_db.empty:
+        return
 
-        v_res = sia.polarity_scores(res_s)['compound'] if res_s else 0.0
-        v_txt = sia.polarity_scores(txt_s)['compound'] if txt_s else 0.0
-        exclamacoes = min(full_s.count('!'), 10) / 10.0
-        interrogacoes = min(full_s.count('?'), 10) / 10.0
-        maiusculas = sum(1 for c in full_s if c.isupper()) / max(len(full_s), 1)
-        comprimento = np.log1p(len(full_s)) / 10.0
-
-        features[i] = [v_res, v_txt, exclamacoes, interrogacoes, maiusculas, comprimento]
-
-    return csr_matrix(features)
-
-
-def preparar_textos_dataset(df, mapa_polaridade=None):
-    """
-    Retorna resumos brutos, textos brutos, resumos limpos, textos limpos e
-    a combinação ponderada (resumo 2x + texto).
-    """
-    res_bruto = df['review_summary'].fillna('').astype(str) if 'review_summary' in df.columns else pd.Series([''] * len(df))
-    txt_bruto = df['review_text'].fillna('').astype(str) if 'review_text' in df.columns else pd.Series([''] * len(df))
-
-    res_limpo = res_bruto.apply(lambda t: pre_processamento(t, mapa_polaridade))
-    txt_limpo = txt_bruto.apply(lambda t: pre_processamento(t, mapa_polaridade))
-    combinado = (res_limpo + ' ' + res_limpo + ' ' + txt_limpo).str.strip()
-
-    return res_bruto, txt_bruto, res_limpo, txt_limpo, combinado
-
-
-def normalizar_score(scores, alpha=15.0):
-    arr = np.asarray(scores, dtype=float)
-    return np.round(arr / np.sqrt(arr ** 2 + alpha), 4)
-
-
-def rotular_sentimento(score, limiar_pos=0.20, limiar_neg=-0.05):
-    if score >= limiar_pos:
-        return 'Positivo'
-    if score <= limiar_neg:
-        return 'Negativo'
-    return 'Neutro'
-
-
-def rotular_review_score(score):
-    if pd.isna(score):
-        return 'Indefinido'
-    if score <= 2:
-        return 'Negativo'
-    if score == 3:
-        return 'Neutro'
-    return 'Positivo'
-
-
-def adicionar_comparacao_review_score(df_modelo, review_scores):
-    """Adiciona review_score original, rótulo esperado e resultado da comparação."""
-    if review_scores is None:
-        return df_modelo
-
-    scores_alinhados = pd.Series(review_scores).reset_index(drop=True)
-    sentimento_real = [rotular_review_score(s) for s in scores_alinhados]
-
-    df_modelo['review_score'] = scores_alinhados
-    df_modelo['Sentimento Real (review_score)'] = sentimento_real
-    df_modelo['Comparação'] = [
-        'Indefinido' if real == 'Indefinido' else ('Correto' if prev == real else 'Incorreto')
-        for prev, real in zip(df_modelo['Análise de Sentimento'], sentimento_real)
+    df_db['review_score'] = pd.to_numeric(df_db['review_score'], errors='coerce')
+    res_bruto = df_db['review_summary'].fillna('').astype(str)
+    txt_bruto = df_db['review_text'].fillna('').astype(str)
+    textos_brutos = [
+        f'{r}. {t}'.strip() if r and t else (r or t)
+        for r, t in zip(res_bruto, txt_bruto)
     ]
-    return df_modelo
+
+    res = limpar_series_texto(res_bruto)
+    txt = limpar_series_texto(txt_bruto)
+    textos_limpos = (res + ' ' + res + ' ' + txt).str.strip().values
+    if any(textos_limpos):
+        avaliar_e_treinar_modelos(textos_limpos, textos_brutos, review_scores=df_db['review_score'])
 
 
-# ==============================================================================
-# 2. ANÁLISE DE TEXTO INDIVIDUAL (VIEW HOME)
-# ==============================================================================
+def _predizer_metodo(chave, texto_limpo, fallback_score):
+    pipe = MODELOS_HOME.get(chave)
+    if pipe is None:
+        return fallback_score, rotular_score(fallback_score, pos=0.05, neg=-0.05)
+
+    probas = pipe.predict_proba([texto_limpo])[0]
+    classes_int = list(pipe.named_steps['clf'].classes_)
+    p_pos = probas[classes_int.index(2)] if 2 in classes_int else 0.0
+    p_neg = probas[classes_int.index(0)] if 0 in classes_int else 0.0
+    pred_id = int(pipe.predict([texto_limpo])[0])
+    return round(float(p_pos - p_neg), 4), str(ID_PARA_CLASSE[pred_id])
+
 
 def analyze_user_comment(text):
     if not text or not isinstance(text, str):
         return None
 
-    mapa_pol = {}
-    texto_limpo = pre_processamento(text, mapa_polaridade=mapa_pol)
+    _garantir_modelos_home()
 
-    # 1. VADER no texto bruto (preserva pontuação, intensificadores e 'but')
+    # 1. VADER Nativo (Sem Regressão Logística) no texto original bruto
     scores_normal = sia.polarity_scores(text)
-    compound_normal = scores_normal['compound']
+    compound_nativo = round(float(scores_normal['compound']), 4)
+    rotulo_normal = rotular_score(compound_nativo, pos=0.05, neg=-0.05)
 
-    tokens = texto_limpo.split()
-    tokens_unicos = list(dict.fromkeys(tokens))
-    bigramas = [f'{tokens[i - 1]} {tokens[i]}' for i in range(1, len(tokens))]
-    termos_avaliados = list(dict.fromkeys(tokens_unicos + [b for b in bigramas if b in mapa_pol]))
+    # 2. Pós-processamento com termos compostos e inversão por negação
+    limpo = limpar_texto_unico(text)
+    termos_pol = _extrair_termos_e_polaridades(limpo.split())
+    valencias = [pol for _, pol in termos_pol]
 
-    valencias_unicas = [mapa_pol.get(t, sia.lexicon.get(t, 0.0)) for t in termos_avaliados]
-    compound_vader = float(normalizar_score([sum(valencias_unicas)], alpha=15.0)[0])
+    soma = sum(valencias)
+    compound_lexico = round(float(soma / np.sqrt(soma ** 2 + 15.0)), 4)
 
-    # 2. Bag of Words com N-gramas (1, 3)
-    trigramas = [f'{tokens[i - 2]} {tokens[i - 1]} {tokens[i]}' for i in range(2, len(tokens))]
-    valencias_bow = [mapa_pol.get(t, sia.lexicon.get(t, 0.0)) for t in (tokens + bigramas + trigramas)]
-    compound_bow = float(normalizar_score([sum(valencias_bow)], alpha=15.0)[0])
+    # 3. Predição nos 3 modelos calibrados (VADER + Reg. Logística, BoW e TF-IDF)
+    score_vader_lr, rotulo_vader_lr = _predizer_metodo('vader_lr', limpo, compound_lexico)
+    score_bow, rotulo_bow = _predizer_metodo('bow', limpo, compound_lexico)
+    score_tfidf, rotulo_tfidf = _predizer_metodo('tfidf', limpo, compound_lexico)
 
-    # 3. TF-IDF + Trigramas + Sinais Sintáticos (usa modelo treinado se disponível)
-    vec_sum = MODELO_TFIDF_TREINADO.get('vec_summary')
-    vec_txt = MODELO_TFIDF_TREINADO.get('vec_text')
-    clf_treinado = MODELO_TFIDF_TREINADO.get('classifier')
-
-    if vec_sum is not None and vec_txt is not None and clf_treinado is not None:
-        X_s = vec_sum.transform([texto_limpo])
-        X_t = vec_txt.transform([texto_limpo])
-        X_aux = extrair_sinais_auxiliares([text], [text])
-        X_full = hstack([X_s, X_t, X_aux])
-
-        probas = clf_treinado.predict_proba(X_full)[0]
-        classes = list(clf_treinado.classes_)
-        p_pos = probas[classes.index('Positivo')] if 'Positivo' in classes else 0.0
-        p_neg = probas[classes.index('Negativo')] if 'Negativo' in classes else 0.0
-        compound_tfidf = round(float(p_pos - p_neg), 4)
-        rotulo_tfidf = str(clf_treinado.predict(X_full)[0])
-    else:
-        if tokens:
-            peso_tfidf = 1.0 / np.sqrt(len(tokens))
-            compound_tfidf = float(
-                normalizar_score([sum(v * peso_tfidf for v in valencias_bow)], alpha=1.0)[0]
-            )
-        else:
-            compound_tfidf = 0.0
-        rotulo_tfidf = rotular_sentimento(compound_tfidf, limiar_pos=0.05, limiar_neg=-0.05)
-
-    pos_tokens = sum(1 for v in valencias_unicas if v > 0)
-    neg_tokens = sum(1 for v in valencias_unicas if v < 0)
-    neu_tokens = len(valencias_unicas) - pos_tokens - neg_tokens
-    total_tokens = max(len(valencias_unicas), 1)
-
-    scores_processado = {
-        'pos': round(pos_tokens / total_tokens, 3),
-        'neu': round(neu_tokens / total_tokens, 3),
-        'neg': round(neg_tokens / total_tokens, 3),
-        'compound': compound_vader,
-    }
-
-    palavras_detalhes = [
-        {'palavra': t, 'polaridade': round(mapa_pol.get(t, sia.lexicon.get(t, 0.0)), 4)}
-        for t in termos_avaliados
-    ]
-
-    rotulo_bruto = rotular_sentimento(compound_normal, limiar_pos=0.05, limiar_neg=-0.05)
-    rotulo_proc = rotular_sentimento(compound_vader, limiar_pos=0.05, limiar_neg=-0.05)
-    rotulo_bow = rotular_sentimento(compound_bow, limiar_pos=0.05, limiar_neg=-0.05)
+    total = max(len(valencias), 1)
+    pos_c = sum(1 for v in valencias if v > 0)
+    neg_c = sum(1 for v in valencias if v < 0)
 
     return {
         'original_text': text,
-        'texto_limpo': texto_limpo,
-        'sentiment_normal': rotulo_bruto,
+        'texto_limpo': limpo,
+        'sentiment_normal': rotulo_normal,
         'scores_normal': scores_normal,
-        'sentiment_processado': rotulo_proc,
-        'scores_processado': scores_processado,
-        'comparativo_metodos': {
-            'vader': {'score': compound_vader, 'rotulo': rotulo_proc},
-            'bow': {'score': compound_bow, 'rotulo': rotulo_bow},
-            'tfidf': {'score': compound_tfidf, 'rotulo': rotulo_tfidf},
+        'sentiment_processado': rotular_score(compound_lexico, pos=0.05, neg=-0.05),
+        'scores_processado': {
+            'pos': round(pos_c / total, 3),
+            'neu': round((total - pos_c - neg_c) / total, 3),
+            'neg': round(neg_c / total, 3),
+            'compound': compound_lexico,
         },
-        'palavras_detalhes': palavras_detalhes,
+        'comparativo_metodos': {
+            'vader': {'score': compound_nativo, 'rotulo': rotulo_normal},
+            'vader_lr': {'score': score_vader_lr, 'rotulo': rotulo_vader_lr},
+            'bow': {'score': score_bow, 'rotulo': rotulo_bow},
+            'tfidf': {'score': score_tfidf, 'rotulo': rotulo_tfidf},
+        },
+        'palavras_detalhes': [
+            {'palavra': termo, 'polaridade': pol} for termo, pol in termos_pol
+        ],
     }
 
 
 def home(request):
-    result = None
-    comment = ''
-
-    if request.method == 'POST':
-        comment = request.POST.get('comment_text', '').strip()
-        if comment:
-            result = analyze_user_comment(comment)
-
+    comment = request.POST.get('comment_text', '').strip() if request.method == 'POST' else ''
+    result = analyze_user_comment(comment) if comment else None
     return render(request, 'home.html', {'result': result, 'comment': comment})
 
 
 # ==============================================================================
-# 3. MATRIZES DE PALAVRAS/N-GRAMAS ÚNICOS, ESTATÍSTICAS E TABELAS (ANALISE_CSV)
+# 3. MODELAGEM DO CSV: VADER NATIVO + VADER COM REG. LOGÍSTICA + BOW + TF-IDF
 # ==============================================================================
 
-def construir_matrizes_sentimento(
-    res_bruto,
-    txt_bruto,
-    res_limpo,
-    txt_limpo,
-    textos_combinados,
-    mapa_polaridade,
-    review_scores=None,
-    max_features=MAX_FEATURES,
-):
+def avaliar_e_treinar_modelos(textos_limpos, textos_brutos, review_scores=None):
     """
-    Constrói os 3 DataFrames de alta precisão (~95%):
-      1. VADER Calibrado: matriz de palavras únicas ponderadas pelo léxico VADER +
-         sinais sintáticos nativos VADER calibrados sobre review_score.
-      2. Bag of Words (N-gramas 1, 3): matriz de contagem de unigramas, bigramas e
-         trigramas + regressão logística regularizada.
-      3. TF-IDF + Trigramas + Sinais Sintáticos: TF-IDF separado para resumo e corpo
-         + sinais VADER/pontuação + regressão logística calibrada.
+    1. VADER Nativo (sem Reg. Logística): sia.polarity_scores() no texto bruto.
+    2. VADER + Reg. Logística: léxico/unigramas + Normalizer + LogisticRegression (Out-of-Fold).
+    3. Bag of Words: N-gramas (1,2) + Normalizer + LogisticRegression (Out-of-Fold).
+    4. TF-IDF: N-gramas (1,2) sublinear + LogisticRegression (Out-of-Fold).
     """
-    min_df_val = 2 if len(textos_combinados) >= 20 else 1
-    sinais_aux = extrair_sinais_auxiliares(res_bruto, txt_bruto)
+    min_df = 2 if len(textos_limpos) >= 20 else 1
 
-    usar_supervisionado = False
     y_real = None
-    mask_validos = None
-    pesos_classes = {'Positivo': 1.0, 'Neutro': 2.0, 'Negativo': 1.6}
+    mask_val = None
+    usar_cv = False
 
     if review_scores is not None:
-        y_real = pd.Series(review_scores).reset_index(drop=True).apply(rotular_review_score)
-        mask_validos = (y_real != 'Indefinido').values
-        if mask_validos.sum() >= 20 and y_real[mask_validos].nunique() >= 2:
-            usar_supervisionado = True
+        y_real = pd.Series(review_scores).reset_index(drop=True).apply(rotular_nota_real)
+        mask_val = (y_real != 'Indefinido').values
+        contagens = y_real[mask_val].value_counts()
+        if mask_val.sum() >= 30 and len(contagens) >= 2 and (contagens >= 3).all():
+            usar_cv = True
 
-    def extrair_scores_e_rotulos(clf, X_matriz):
-        probas = clf.predict_proba(X_matriz)
-        classes = list(clf.classes_)
-        p_pos = probas[:, classes.index('Positivo')] if 'Positivo' in classes else 0.0
-        p_neg = probas[:, classes.index('Negativo')] if 'Negativo' in classes else 0.0
-        return np.round(p_pos - p_neg, 4), clf.predict(X_matriz)
+    resultados = {}
+
+    def _montar_df_meta(scores_arr, rotulos_arr):
+        df_m = pd.DataFrame({'Pontuação Geral': scores_arr, 'Análise de Sentimento': rotulos_arr})
+        if y_real is not None:
+            df_m['review_score'] = pd.Series(review_scores).reset_index(drop=True)
+            df_m['Sentimento Real (review_score)'] = y_real
+            df_m['Comparação'] = np.where(
+                y_real == 'Indefinido',
+                'Indefinido',
+                np.where(df_m['Análise de Sentimento'] == y_real, 'Correto', 'Incorreto'),
+            )
+        return df_m
 
     # --------------------------------------------------------------------------
-    # 1. VADER (Palavras únicas + léxico + calibração supervisionada)
+    # 1. VADER NATIVO (SEM REGRESSÃO LOGÍSTICA - TEXTO ORIGINAL)
     # --------------------------------------------------------------------------
-    vec_vader = CountVectorizer(ngram_range=(1, 1), max_features=max_features, min_df=min_df_val)
-    X_vader_bin = (vec_vader.fit_transform(textos_combinados) > 0).astype(np.float32)
-    palavras_vader = vec_vader.get_feature_names_out()
-    vetor_pol_vader = np.array(
-        [mapa_polaridade.get(p, sia.lexicon.get(p, 0.0)) for p in palavras_vader],
+    scores_vader = np.array(
+        [round(float(sia.polarity_scores(str(t))['compound']), 4) for t in textos_brutos],
+        dtype=np.float64,
+    )
+    rotulos_vader = np.array([rotular_score(s, pos=0.05, neg=-0.05) for s in scores_vader])
+
+    vec_vader = CountVectorizer(
+        ngram_range=(1, 1),
+        max_features=MAX_FEATURES,
+        min_df=min_df,
+        binary=True,
         dtype=np.float32,
     )
-    X_vader_lex = X_vader_bin.multiply(vetor_pol_vader).tocsr()
+    X_vader_bin = vec_vader.fit_transform(textos_limpos)
+    termos_vader = vec_vader.get_feature_names_out()
+    pol_vader = np.array([sia.lexicon.get(t, 0.0) for t in termos_vader], dtype=np.float32)
+    X_vader_export = X_vader_bin.multiply(pol_vader).tocsr()
 
-    if usar_supervisionado:
-        # Combina presença binária, valência léxica VADER e compound nativo
-        X_vader_modelo = hstack([X_vader_bin, X_vader_lex, sinais_aux]).tocsr()
-        clf_vader = LogisticRegression(max_iter=500, C=3.5, class_weight=pesos_classes)
-        clf_vader.fit(X_vader_modelo[mask_validos], y_real[mask_validos])
-        scores_vader, rotulos_vader = extrair_scores_e_rotulos(clf_vader, X_vader_modelo)
-    else:
-        scores_vader = normalizar_score(np.asarray(X_vader_lex.sum(axis=1)).ravel(), alpha=15.0)
-        rotulos_vader = [rotular_sentimento(s) for s in scores_vader]
-
-    df_vader = pd.DataFrame(np.round(X_vader_lex.toarray(), 3), columns=palavras_vader)
-    df_vader['Pontuação Geral'] = scores_vader
-    df_vader['Análise de Sentimento'] = rotulos_vader
-    df_vader = adicionar_comparacao_review_score(df_vader, review_scores)
-
-    # --------------------------------------------------------------------------
-    # 2. BAG OF WORDS + N-GRAMAS (1, 3)
-    # --------------------------------------------------------------------------
-    vec_bow = CountVectorizer(
-        ngram_range=(1, 3),
-        max_features=max_features,
-        min_df=min_df_val,
-    )
-    X_bow = vec_bow.fit_transform(textos_combinados)
-    termos_bow = vec_bow.get_feature_names_out()
-
-    if usar_supervisionado:
-        X_bow_modelo = hstack([X_bow, sinais_aux]).tocsr()
-        clf_bow = LogisticRegression(max_iter=500, C=1.5, class_weight=pesos_classes)
-        clf_bow.fit(X_bow_modelo[mask_validos], y_real[mask_validos])
-        scores_bow, rotulos_bow = extrair_scores_e_rotulos(clf_bow, X_bow_modelo)
-    else:
-        vetor_pol_bow = np.array(
-            [mapa_polaridade.get(t, sia.lexicon.get(t, 0.0)) for t in termos_bow],
-            dtype=np.float32,
-        )
-        scores_bow = normalizar_score(X_bow.dot(vetor_pol_bow), alpha=15.0)
-        rotulos_bow = [rotular_sentimento(s) for s in scores_bow]
-
-    df_bow = pd.DataFrame(X_bow.astype(np.int16).toarray(), columns=termos_bow)
-    df_bow['Pontuação Geral'] = scores_bow
-    df_bow['Análise de Sentimento'] = rotulos_bow
-    df_bow = adicionar_comparacao_review_score(df_bow, review_scores)
-
-    # --------------------------------------------------------------------------
-    # 3. TF-IDF + TRIGRAMAS (1, 3) + RESUMO SEPARADO + SINAIS SINTÁTICOS
-    # --------------------------------------------------------------------------
-    vec_summary = TfidfVectorizer(
-        ngram_range=(1, 3),
-        max_features=1500,
-        min_df=min_df_val,
-        sublinear_tf=True,
-    )
-    vec_tfidf = TfidfVectorizer(
-        ngram_range=(1, 3),
-        max_features=max_features,
-        min_df=min_df_val,
-        sublinear_tf=True,
+    df_meta_vader = _montar_df_meta(scores_vader, rotulos_vader)
+    CACHE_EXPORTACAO['vader'] = {
+        'matrix': X_vader_export,
+        'terms': termos_vader,
+        'meta': df_meta_vader,
+        'decimais': 3,
+    }
+    resultados['vader'] = (
+        'VADER Nativo (Sem Reg. Logística)',
+        X_vader_export,
+        termos_vader,
+        df_meta_vader,
+        None,
+        None,
+        3,
     )
 
-    X_sum = vec_summary.fit_transform(res_limpo)
-    X_tfidf = vec_tfidf.fit_transform(textos_combinados)
-    termos_tfidf = vec_tfidf.get_feature_names_out()
+    # --------------------------------------------------------------------------
+    # 2, 3 e 4. MODELOS COM REGRESSÃO LOGÍSTICA (OUT-OF-FOLD SEM VIÉS)
+    # --------------------------------------------------------------------------
+    modelos_ml = [
+        (
+            'vader_lr',
+            'VADER + Reg. Logística (Calibrado)',
+            Pipeline([
+                ('vec', CountVectorizer(ngram_range=(1, 1), max_features=MAX_FEATURES, min_df=min_df, binary=True, dtype=np.float32)),
+                ('norm', Normalizer()),
+                ('clf', LogisticRegression(max_iter=1000, C=1.5, class_weight=PESOS_CLASSES)),
+            ]),
+            3,
+        ),
+        (
+            'bow',
+            'Bag of Words (N-gramas 1,2)',
+            Pipeline([
+                ('vec', CountVectorizer(ngram_range=(1, 2), max_features=MAX_FEATURES, min_df=min_df, dtype=np.int16)),
+                ('norm', Normalizer()),
+                ('clf', LogisticRegression(max_iter=1000, C=1.5, class_weight=PESOS_CLASSES)),
+            ]),
+            0,
+        ),
+        (
+            'tfidf',
+            'TF-IDF + Bigramas (Reg. Logística)',
+            Pipeline([
+                ('vec', TfidfVectorizer(ngram_range=(1, 2), max_features=MAX_FEATURES, min_df=min_df, sublinear_tf=True, dtype=np.float32)),
+                ('clf', LogisticRegression(max_iter=1000, C=1.5, class_weight=PESOS_CLASSES)),
+            ]),
+            4,
+        ),
+    ]
 
-    acuracia_validacao_tfidf = None
+    cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=42)
 
-    if usar_supervisionado:
-        X_tfidf_modelo = hstack([X_sum * 1.4, X_tfidf, sinais_aux]).tocsr()
-        X_valido = X_tfidf_modelo[mask_validos]
-        y_valido = y_real[mask_validos]
+    for chave, nome, pipe, decimais in modelos_ml:
+        if usar_cv:
+            y_val_int = y_real[mask_val].map(CLASSE_PARA_ID).values
+            X_val = textos_limpos[mask_val]
 
-        # Avalia em holdout (25%) quando todas as classes têm >= 2 amostras
-        contagem_classes = y_valido.value_counts()
-        if (contagem_classes >= 2).all() and len(y_valido) >= 40:
-            X_tr, X_te, y_tr, y_te = train_test_split(
-                X_valido, y_valido, test_size=0.25, random_state=42, stratify=y_valido
-            )
-            clf_eval = LogisticRegression(max_iter=500, C=3.5, class_weight=pesos_classes)
-            clf_eval.fit(X_tr, y_tr)
-            acuracia_validacao_tfidf = round(
-                float(accuracy_score(y_te, clf_eval.predict(X_te)) * 100), 2
-            )
+            oof_probas = cross_val_predict(pipe, X_val, y_val_int, cv=cv, method='predict_proba')
 
-        clf_final = LogisticRegression(max_iter=500, C=3.5, class_weight=pesos_classes)
-        clf_final.fit(X_valido, y_valido)
+            pipe.fit(X_val, y_val_int)
+            MODELOS_HOME[chave] = pipe
 
-        MODELO_TFIDF_TREINADO['vec_summary'] = vec_summary
-        MODELO_TFIDF_TREINADO['vec_text'] = vec_tfidf
-        MODELO_TFIDF_TREINADO['classifier'] = clf_final
+            classes_int = list(pipe.named_steps['clf'].classes_)
+            oof_ids = np.array([classes_int[i] for i in np.argmax(oof_probas, axis=1)])
+            oof_preds = ID_PARA_CLASSE[oof_ids]
+            acc_oof = round(float(accuracy_score(y_val_int, oof_ids) * 100), 2)
+            bal_oof = round(float(balanced_accuracy_score(y_val_int, oof_ids) * 100), 2)
 
-        scores_tfidf, rotulos_tfidf = extrair_scores_e_rotulos(clf_final, X_tfidf_modelo)
-    else:
-        vetor_pol_tfidf = np.array(
-            [mapa_polaridade.get(t, sia.lexicon.get(t, 0.0)) for t in termos_tfidf],
-            dtype=np.float32,
-        )
-        scores_tfidf = normalizar_score(X_tfidf.dot(vetor_pol_tfidf), alpha=1.0)
-        rotulos_tfidf = [rotular_sentimento(s) for s in scores_tfidf]
+            vec = pipe.named_steps['vec']
+            X_mat = vec.transform(textos_limpos)
+            if chave == 'vader_lr':
+                pol = np.array([sia.lexicon.get(t, 0.0) for t in vec.get_feature_names_out()], dtype=np.float32)
+                X_export = X_mat.multiply(pol).tocsr()
+            else:
+                X_export = X_mat.tocsr()
 
-    df_tfidf = pd.DataFrame(np.round(X_tfidf.astype(np.float32).toarray(), 4), columns=termos_tfidf)
-    df_tfidf['Pontuação Geral'] = scores_tfidf
-    df_tfidf['Análise de Sentimento'] = rotulos_tfidf
-    df_tfidf = adicionar_comparacao_review_score(df_tfidf, review_scores)
+            probas = pipe.predict_proba(textos_limpos)
+            probas[mask_val] = oof_probas
+            p_pos = probas[:, classes_int.index(2)] if 2 in classes_int else 0.0
+            p_neg = probas[:, classes_int.index(0)] if 0 in classes_int else 0.0
+            scores = np.round(p_pos - p_neg, 4)
 
-    return df_vader, df_bow, df_tfidf, acuracia_validacao_tfidf
+            rotulos = ID_PARA_CLASSE[pipe.predict(textos_limpos)]
+            rotulos[mask_val] = oof_preds
+        else:
+            vec = pipe.named_steps['vec']
+            X_mat = vec.fit_transform(textos_limpos)
+            pol = np.array([sia.lexicon.get(t, 0.0) for t in vec.get_feature_names_out()], dtype=np.float32)
+            X_export = X_mat.multiply(pol).tocsr() if chave == 'vader_lr' else X_mat.tocsr()
+            raw = np.asarray(X_mat.dot(pol)).ravel()
+            scores = np.round(raw / np.sqrt(raw ** 2 + 15.0), 4)
+            rotulos = np.array([rotular_score(s, pos=0.20, neg=-0.05) for s in scores])
+            acc_oof = None
+            bal_oof = None
+
+        df_meta = _montar_df_meta(scores, rotulos)
+        CACHE_EXPORTACAO[chave] = {
+            'matrix': X_export,
+            'terms': vec.get_feature_names_out(),
+            'meta': df_meta,
+            'decimais': decimais,
+        }
+        resultados[chave] = (nome, X_export, vec.get_feature_names_out(), df_meta, acc_oof, bal_oof, decimais)
+
+    return resultados
 
 
-def calcular_estatisticas_metodo(df_modelo, nome_metodo, chave_exportacao, acuracia_holdout=None):
-    """Calcula estatísticas descritivas e de acurácia para cada método."""
-    total = len(df_modelo)
-    scores = df_modelo['Pontuação Geral']
-    rotulos = df_modelo['Análise de Sentimento']
+def montar_estatisticas(nome, chave, matriz, df_meta, acc_oof, bal_oof):
+    total = len(df_meta)
+    scores = df_meta['Pontuação Geral']
+    rotulos = df_meta['Análise de Sentimento']
 
     pos = int((rotulos == 'Positivo').sum())
     neu = int((rotulos == 'Neutro').sum())
     neg = int((rotulos == 'Negativo').sum())
 
-    media = round(float(scores.mean()), 4) if total > 0 else 0.0
-    mediana = round(float(scores.median()), 4) if total > 0 else 0.0
-    desvio = round(float(scores.std()), 4) if total > 1 else 0.0
-    minimo = round(float(scores.min()), 4) if total > 0 else 0.0
-    maximo = round(float(scores.max()), 4) if total > 0 else 0.0
-
-    colunas_meta = {
-        'Pontuação Geral',
-        'Análise de Sentimento',
-        'review_score',
-        'Sentimento Real (review_score)',
-        'Comparação',
-    }
-    qtd_palavras_unicas = len([c for c in df_modelo.columns if c not in colunas_meta])
-
-    corretos = 0
-    incorretos = 0
+    corretos = incorretos = 0
     acuracia = 0.0
-    acuracia_classes = {'Positivo': 0.0, 'Neutro': 0.0, 'Negativo': 0.0}
+    acc_cls = {'Positivo': 0.0, 'Neutro': 0.0, 'Negativo': 0.0}
 
-    if 'Comparação' in df_modelo.columns:
-        validos = df_modelo[df_modelo['Comparação'] != 'Indefinido']
-        total_validos = len(validos)
-        corretos = int((validos['Comparação'] == 'Correto').sum())
-        incorretos = int((validos['Comparação'] == 'Incorreto').sum())
-        acuracia = round((corretos / total_validos) * 100, 2) if total_validos > 0 else 0.0
-
-        for cls in ['Positivo', 'Neutro', 'Negativo']:
-            sub = validos[validos['Sentimento Real (review_score)'] == cls]
-            if len(sub) > 0:
-                acuracia_classes[cls] = round(float((sub['Comparação'] == 'Correto').mean() * 100), 2)
+    if 'Comparação' in df_meta.columns:
+        val = df_meta[df_meta['Comparação'] != 'Indefinido']
+        if len(val) > 0:
+            corretos = int((val['Comparação'] == 'Correto').sum())
+            incorretos = int((val['Comparação'] == 'Incorreto').sum())
+            acuracia = round(corretos / len(val) * 100, 2)
+            for cls in acc_cls:
+                sub = val[val['Sentimento Real (review_score)'] == cls]
+                if len(sub) > 0:
+                    acc_cls[cls] = round(float((sub['Comparação'] == 'Correto').mean() * 100), 2)
 
     return {
-        'nome': nome_metodo,
-        'chave': chave_exportacao,
+        'nome': nome,
+        'chave': chave,
         'total': total,
-        'qtd_palavras_unicas': qtd_palavras_unicas,
+        'qtd_palavras_unicas': int(matriz.shape[1]),
         'positivos': pos,
-        'positivos_pct': round((pos / total) * 100, 1) if total > 0 else 0.0,
+        'positivos_pct': round(pos / max(total, 1) * 100, 1),
         'neutros': neu,
-        'neutros_pct': round((neu / total) * 100, 1) if total > 0 else 0.0,
+        'neutros_pct': round(neu / max(total, 1) * 100, 1),
         'negativos': neg,
-        'negativos_pct': round((neg / total) * 100, 1) if total > 0 else 0.0,
-        'media_score': media,
-        'mediana_score': mediana,
-        'desvio_score': desvio,
-        'min_score': minimo,
-        'max_score': maximo,
-        'sentimento_predominante': rotular_sentimento(media),
+        'negativos_pct': round(neg / max(total, 1) * 100, 1),
+        'media_score': round(float(scores.mean()), 4) if total else 0.0,
+        'mediana_score': round(float(scores.median()), 4) if total else 0.0,
+        'desvio_score': round(float(scores.std()), 4) if total > 1 else 0.0,
+        'min_score': round(float(scores.min()), 4) if total else 0.0,
+        'max_score': round(float(scores.max()), 4) if total else 0.0,
+        'sentimento_predominante': rotular_score(float(scores.mean())) if total else 'Neutro',
         'corretos': corretos,
         'incorretos': incorretos,
         'acuracia': acuracia,
-        'acuracia_holdout': acuracia_holdout,
-        'acuracia_pos': acuracia_classes['Positivo'],
-        'acuracia_neu': acuracia_classes['Neutro'],
-        'acuracia_neg': acuracia_classes['Negativo'],
+        'acuracia_holdout': acc_oof,
+        'acuracia_balanceada': bal_oof,
+        'acuracia_pos': acc_cls['Positivo'],
+        'acuracia_neu': acc_cls['Neutro'],
+        'acuracia_neg': acc_cls['Negativo'],
     }
 
 
-def formatar_df_colunas_originais(df_original, df_modelo, limite=50):
-    """Tipo 1 de tabela: colunas originais da avaliação + colunas de resultado."""
-    df_base = df_original.head(limite).reset_index(drop=True).copy()
-    colunas_indesejadas = ['id', 'review_time_dt', 'ano_mes', 'help_score']
-    colunas_originais = [c for c in df_base.columns if c not in colunas_indesejadas]
-
-    colunas_resultado = [
-        c for c in [
-            'Pontuação Geral',
-            'Análise de Sentimento',
-            'Sentimento Real (review_score)',
-            'Comparação',
-        ]
-        if c in df_modelo.columns
+def html_tabela_originais(df_orig, df_meta, limite=50):
+    cols_ignore = {'id', 'review_time_dt', 'ano_mes', 'help_score'}
+    cols_orig = [c for c in df_orig.columns if c not in cols_ignore]
+    cols_res = [
+        c for c in ['Pontuação Geral', 'Análise de Sentimento', 'Sentimento Real (review_score)', 'Comparação']
+        if c in df_meta.columns
     ]
-    df_resultados = df_modelo.head(limite)[colunas_resultado].reset_index(drop=True)
-    df_exibicao = pd.concat([df_base[colunas_originais], df_resultados], axis=1)
-
-    return df_exibicao.to_html(
+    df_show = pd.concat(
+        [df_orig.head(limite)[cols_orig].reset_index(drop=True), df_meta.head(limite)[cols_res].reset_index(drop=True)],
+        axis=1,
+    )
+    return df_show.to_html(
         classes='dataframe table table-sm table-striped table-hover border text-start mt-2',
         index=False,
         justify='left',
     )
 
 
-def formatar_df_palavras_unicas(df_modelo, limite=50, max_colunas_palavras=15):
-    """Tipo 2 de tabela: prévia das palavras/N-gramas únicos + colunas finais."""
-    df_table = df_modelo.head(limite).copy()
-    colunas_finais = [
-        c for c in [
-            'Pontuação Geral',
-            'Análise de Sentimento',
-            'review_score',
-            'Sentimento Real (review_score)',
-            'Comparação',
-        ]
-        if c in df_table.columns
-    ]
-    colunas_palavras = [c for c in df_table.columns if c not in colunas_finais]
-
-    if len(colunas_palavras) > max_colunas_palavras:
-        ocorrencias = (df_table[colunas_palavras] != 0).sum(axis=0)
-        top_palavras = ocorrencias.sort_values(ascending=False).head(max_colunas_palavras).index.tolist()
+def html_tabela_palavras(matriz, termos, df_meta, limite=50, top_k=15, decimais=4):
+    n_cols = matriz.shape[1]
+    if n_cols > top_k:
+        freq = np.asarray((matriz != 0).sum(axis=0)).ravel()
+        idx = np.argsort(freq)[::-1][:top_k]
     else:
-        top_palavras = colunas_palavras
+        idx = np.arange(n_cols)
 
-    df_exibicao = df_table[top_palavras + colunas_finais]
-
-    return df_exibicao.to_html(
+    bloco = matriz[:limite, :][:, idx].toarray()
+    bloco = bloco.astype(int) if decimais == 0 else np.round(bloco, decimais)
+    df_show = pd.concat(
+        [pd.DataFrame(bloco, columns=[termos[i] for i in idx]), df_meta.head(limite).reset_index(drop=True)],
+        axis=1,
+    )
+    return df_show.to_html(
         classes='dataframe table table-sm table-striped table-hover border text-start mt-2',
         index=False,
         justify='left',
     )
 
 
-def get_graph():
-    buffer = io.BytesIO()
-    plt.savefig(buffer, format='png', bbox_inches='tight')
-    buffer.seek(0)
-    image_png = buffer.getvalue()
-    buffer.close()
+# ==============================================================================
+# 4. ANÁLISE EXPLORATÓRIA (EDA) E VIEWS CSV
+# ==============================================================================
+
+def _plot_b64():
+    buf = io.BytesIO()
+    plt.savefig(buf, format='png', bbox_inches='tight', dpi=90)
     plt.close()
-    return base64.b64encode(image_png).decode('utf-8')
+    return base64.b64encode(buf.getvalue()).decode('utf-8')
 
 
 def gerar_analise_dados(df):
-    context = {}
     if df.empty:
-        return context
+        return {}
 
-    if 'review_time' in df.columns:
-        df['review_time_dt'] = pd.to_datetime(df['review_time'], unit='s', errors='coerce')
-    if 'price' in df.columns:
-        df['price'] = pd.to_numeric(df['price'], errors='coerce')
-    if 'review_score' in df.columns:
-        df['review_score'] = pd.to_numeric(df['review_score'], errors='coerce')
+    ctx = {'total_linhas': len(df), 'total_colunas': df.shape[1]}
+    ctx['tipos_dados'] = [{'coluna': c, 'tipo': str(t)} for c, t in df.dtypes.items()]
 
-    # 1. VISÃO GERAL
-    context['total_linhas'] = df.shape[0]
-    context['total_colunas'] = df.shape[1]
-    context['tipos_dados'] = [{'coluna': col, 'tipo': str(dtype)} for col, dtype in df.dtypes.items()]
-
-    # 2. DADOS FALTANTES
     nulos = df.isnull().sum()
-    nulos_prop = (df.isnull().sum() / len(df)) * 100
-    df_nulos = pd.DataFrame({'quantidade': nulos, 'proporcao': nulos_prop})
-    df_nulos = df_nulos[df_nulos['quantidade'] > 0].sort_values(by='quantidade', ascending=False)
-    context['dados_faltantes'] = [
-        {'coluna': idx, 'qtd': int(row['quantidade']), 'prop': round(row['proporcao'], 2)}
-        for idx, row in df_nulos.iterrows()
+    ctx['dados_faltantes'] = [
+        {'coluna': c, 'qtd': int(q), 'prop': round(q / len(df) * 100, 2)}
+        for c, q in nulos[nulos > 0].sort_values(ascending=False).items()
     ]
-
-    # 3. COLUNAS RELEVANTES
-    context['analise_colunas'] = (
-        "As colunas mais relevantes são 'review_score' (mede a satisfação direta), 'review_text' "
-        "(permite análise de sentimentos e tópicos), 'price' (relação custo-benefício) "
-        "e 'review_helpfulness' (confiabilidade da avaliação)."
+    ctx['analise_colunas'] = (
+        "As colunas mais relevantes são 'review_score', 'review_text', 'price' e 'review_helpfulness'."
     )
 
-    # 4 e 18. TOP 10 LIVROS
-    if 'title' in df.columns:
-        top_books = df['title'].value_counts().head(10).reset_index()
-        top_books.columns = ['titulo', 'qtd_avaliacoes']
-        context['top_10_livros'] = top_books.to_dict('records')
-        context['livros_unicos'] = df['title'].nunique()
-        context['media_avals_por_livro'] = (
-            round(context['total_linhas'] / context['livros_unicos'], 2)
-            if context['livros_unicos'] > 0
-            else 0
-        )
-
-    # 5, 11 e 12. PREÇOS
     if 'price' in df.columns:
-        context['preco_medio'] = round(df['price'].mean(), 2) if not df['price'].dropna().empty else 0
-        context['livro_mais_caro'] = (
-            df.loc[df['price'].idxmax()]['title'] if not df['price'].dropna().empty else '-'
-        )
-        context['preco_mais_caro'] = df['price'].max() if not df['price'].dropna().empty else 0
-        context['livros_preco_zero'] = len(df[df['price'] == 0])
+        df['price'] = pd.to_numeric(df['price'], errors='coerce')
+        ctx['preco_medio'] = round(float(df['price'].mean()), 2) if df['price'].notna().any() else 0
+        ctx['livro_mais_caro'] = df.loc[df['price'].idxmax()]['title'] if df['price'].notna().any() else '-'
+        ctx['preco_mais_caro'] = float(df['price'].max()) if df['price'].notna().any() else 0
+        ctx['livros_preco_zero'] = int((df['price'] == 0).sum())
 
-    # 6 e 14. NOTAS
+    if 'title' in df.columns:
+        top_b = df['title'].value_counts().head(10)
+        ctx['top_10_livros'] = [{'titulo': k, 'qtd_avaliacoes': int(v)} for k, v in top_b.items()]
+        ctx['livros_unicos'] = int(df['title'].nunique())
+        ctx['media_avals_por_livro'] = round(len(df) / max(ctx['livros_unicos'], 1), 2)
+
     if 'review_score' in df.columns:
-        context['media_notas'] = round(df['review_score'].mean(), 2)
-        context['mediana_notas'] = df['review_score'].median()
-        context['desvio_notas'] = round(df['review_score'].std(), 2)
-
-        pos = len(df[df['review_score'] >= 4])
-        neg = len(df[df['review_score'] <= 2])
-        context['comentario_sentimento'] = (
-            f"Há predominância de avaliações {'POSITIVAS' if pos > neg else 'NEGATIVAS'} "
-            f"({pos} positivas vs {neg} negativas)."
+        df['review_score'] = pd.to_numeric(df['review_score'], errors='coerce')
+        ctx['media_notas'] = round(float(df['review_score'].mean()), 2)
+        ctx['mediana_notas'] = float(df['review_score'].median())
+        ctx['desvio_notas'] = round(float(df['review_score'].std()), 2)
+        pos, neg = int((df['review_score'] >= 4).sum()), int((df['review_score'] <= 2).sum())
+        ctx['comentario_sentimento'] = (
+            f"Predominância de avaliações {'POSITIVAS' if pos > neg else 'NEGATIVAS'} ({pos} vs {neg})."
         )
 
-        plt.figure(figsize=(6, 4))
+        plt.figure(figsize=(5.5, 3.5))
         sns.countplot(x='review_score', data=df, hue='review_score', palette='viridis', legend=False)
-        plt.title('Distribuição das Notas (Review Score)')
-        plt.xlabel('Nota')
-        plt.ylabel('Frequência')
-        context['grafico_notas'] = get_graph()
+        plt.title('Distribuição das Notas')
+        ctx['grafico_notas'] = _plot_b64()
 
-    # 7 e 15. PREÇO vs NOTA
     if 'price' in df.columns and 'review_score' in df.columns:
-        correlacao = df['price'].corr(df['review_score'])
-        context['correlacao_preco_nota'] = round(correlacao, 3) if pd.notna(correlacao) else 0
-        context['analise_correlacao'] = (
-            'Sim, há forte correlação'
-            if pd.notna(correlacao) and abs(correlacao) > 0.5
-            else 'Não há tendência forte de que livros mais caros recebam notas melhores.'
+        corr = df['price'].corr(df['review_score'])
+        ctx['correlacao_preco_nota'] = round(float(corr), 3) if pd.notna(corr) else 0
+        ctx['analise_correlacao'] = (
+            'Forte correlação' if pd.notna(corr) and abs(corr) > 0.5
+            else 'Não há tendência forte entre preço e nota.'
         )
 
-        plt.figure(figsize=(6, 4))
-        sns.scatterplot(x='price', y='review_score', data=df, alpha=0.5, color='#198754')
-        plt.title('Dispersão: Preço vs Nota')
-        context['grafico_scatter'] = get_graph()
+        plt.figure(figsize=(5.5, 3.5))
+        sns.scatterplot(x='price', y='review_score', data=df, alpha=0.4, color='#198754')
+        plt.title('Preço vs Nota')
+        ctx['grafico_scatter'] = _plot_b64()
 
-        plt.figure(figsize=(6, 4))
+        plt.figure(figsize=(5.5, 3.5))
         sns.boxplot(x='review_score', y='price', data=df, hue='review_score', palette='Set2', legend=False)
-        plt.title('Variação de Preço por Nota (Boxplot)')
-        context['grafico_boxplot'] = get_graph()
+        plt.title('Preço por Nota')
+        ctx['grafico_boxplot'] = _plot_b64()
 
-    # 8 e 20. EVOLUÇÃO TEMPORAL
-    if 'review_time_dt' in df.columns:
-        df['ano_mes'] = df['review_time_dt'].dt.to_period('M')
-        avals_tempo = df.groupby('ano_mes').size()
+    if 'review_time' in df.columns:
+        dt = pd.to_datetime(df['review_time'], unit='s', errors='coerce')
+        serie_tempo = dt.dt.to_period('M').value_counts().sort_index()
+        plt.figure(figsize=(7, 3.5))
+        serie_tempo.plot(color='#0d6efd', linewidth=1.8)
+        plt.title('Evolução Temporal')
+        ctx['grafico_temporal'] = _plot_b64()
+        ctx['meses_pico'] = [{'periodo': str(p), 'qtd': int(q)} for p, q in serie_tempo.nlargest(3).items()]
 
-        plt.figure(figsize=(8, 4))
-        avals_tempo.plot(color='#0d6efd', linewidth=2)
-        plt.title('Evolução Temporal das Avaliações')
-        plt.xlabel('Ano/Mês')
-        plt.ylabel('Quantidade')
-        context['grafico_temporal'] = get_graph()
-
-        top_meses = avals_tempo.sort_values(ascending=False).head(3)
-        context['meses_pico'] = [{'periodo': str(p), 'qtd': int(q)} for p, q in top_meses.items()]
-
-    # 9 e 19. USUÁRIOS
     col_user = 'profile_name' if 'profile_name' in df.columns else ('user_id' if 'user_id' in df.columns else None)
     if col_user:
-        top_users = df[col_user].value_counts().head(10).reset_index()
-        top_users.columns = ['usuario', 'qtd']
-        context['top_10_users'] = top_users.to_dict('records')
-        context['padrao_usuarios'] = (
-            "Muitos usuários aparecem como 'A Customer' (anônimos) e percebe-se um padrão de "
-            "super-avaliadores, onde poucos usuários concentram muitas resenhas."
-        )
+        ctx['top_10_users'] = [{'usuario': u, 'qtd': int(q)} for u, q in df[col_user].value_counts().head(10).items()]
+        ctx['padrao_usuarios'] = "Concentração de resenhas em super-avaliadores e perfis anônimos ('A Customer')."
 
-    # 21. AVALIAÇÕES MAIS ÚTEIS
     if 'review_helpfulness' in df.columns:
-        def calc_help(val):
+        def _help(val):
             try:
-                num, den = str(val).split('/')
-                return (int(num) / int(den)) if int(den) > 0 else 0
+                n, d = str(val).split('/')
+                return int(n) / int(d) if int(d) > 0 else 0
             except Exception:
                 return 0
 
-        df['help_score'] = df['review_helpfulness'].apply(calc_help)
-        uteis = df.nlargest(5, 'help_score')
-        context['avaliacoes_uteis'] = [
+        uteis = df.assign(_h=df['review_helpfulness'].apply(_help)).nlargest(5, '_h')
+        ctx['avaliacoes_uteis'] = [
             {
-                'titulo': row.get('title', 'Sem título'),
-                'score': row.get('review_score', '-'),
-                'helpfulness': row['review_helpfulness'],
-                'texto': str(row.get('review_text', ''))[:100] + '...',
+                'titulo': r.get('title', '-'),
+                'score': r.get('review_score', '-'),
+                'helpfulness': r['review_helpfulness'],
+                'texto': str(r.get('review_text', ''))[:100] + '...',
             }
-            for _, row in uteis.iterrows()
+            for _, r in uteis.iterrows()
         ]
 
-    # 22. NUVEM DE PALAVRAS
-    col_nuvem = 'review_summary' if 'review_summary' in df.columns else ('review_text' if 'review_text' in df.columns else None)
-    if col_nuvem:
-        texto_completo = ' '.join(df[col_nuvem].dropna().astype(str).tolist())
-        if texto_completo.strip():
-            wordcloud = WordCloud(width=800, height=400, background_color='white', max_words=100).generate(texto_completo)
-            plt.figure(figsize=(8, 4))
-            plt.imshow(wordcloud, interpolation='bilinear')
+    if 'review_summary' in df.columns:
+        amostra_nuvem = ' '.join(df['review_summary'].dropna().astype(str).head(5000))
+        if amostra_nuvem.strip():
+            wc = WordCloud(width=700, height=350, background_color='white', max_words=80).generate(amostra_nuvem)
+            plt.figure(figsize=(7, 3.5))
+            plt.imshow(wc, interpolation='bilinear')
             plt.axis('off')
-            context['grafico_nuvem'] = get_graph()
+            ctx['grafico_nuvem'] = _plot_b64()
 
-    # ==========================================================================
-    # ANÁLISE DOS 3 MÉTODOS (VADER, BAG OF WORDS + N-GRAMS, TF-IDF + TRIGRAMAS)
-    # ==========================================================================
+    # Pipeline de Sentimento (4 Métodos: VADER Nativo, VADER+LR, BoW e TF-IDF)
     if 'review_text' in df.columns or 'review_summary' in df.columns:
-        mapa_polaridade = {}
-        res_bruto, txt_bruto, res_limpo, txt_limpo, textos_combinados = preparar_textos_dataset(
-            df, mapa_polaridade=mapa_polaridade
-        )
+        res_bruto = df['review_summary'].fillna('').astype(str) if 'review_summary' in df.columns else pd.Series([''] * len(df))
+        txt_bruto = df['review_text'].fillna('').astype(str) if 'review_text' in df.columns else pd.Series([''] * len(df))
+        textos_brutos = [
+            f'{r}. {t}'.strip() if r and t else (r or t)
+            for r, t in zip(res_bruto, txt_bruto)
+        ]
 
-        if textos_combinados.str.strip().any():
-            review_scores = df['review_score'] if 'review_score' in df.columns else None
+        res_limpo = limpar_series_texto(res_bruto)
+        txt_limpo = limpar_series_texto(txt_bruto)
+        textos_limpos = (res_limpo + ' ' + res_limpo + ' ' + txt_limpo).str.strip().values
 
-            df_vader, df_bow, df_tfidf, acc_val_tfidf = construir_matrizes_sentimento(
-                res_bruto,
-                txt_bruto,
-                res_limpo,
-                txt_limpo,
-                textos_combinados,
-                mapa_polaridade,
-                review_scores=review_scores,
-                max_features=MAX_FEATURES,
-            )
+        if any(textos_brutos):
+            scores_reais = df['review_score'] if 'review_score' in df.columns else None
+            modelos = avaliar_e_treinar_modelos(textos_limpos, textos_brutos, review_scores=scores_reais)
 
-            # Salva os 3 CSVs completos
-            EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-            df_vader.to_csv(EXPORT_DIR / EXPORT_FILENAMES['vader'], index=False, encoding='utf-8-sig')
-            df_bow.to_csv(EXPORT_DIR / EXPORT_FILENAMES['bow'], index=False, encoding='utf-8-sig')
-            df_tfidf.to_csv(EXPORT_DIR / EXPORT_FILENAMES['tfidf'], index=False, encoding='utf-8-sig')
+            lista_stats = []
+            for chave in ['vader', 'vader_lr', 'bow', 'tfidf']:
+                nome, mat, termos, df_meta, acc_oof, bal_oof, dec = modelos[chave]
+                st = montar_estatisticas(nome, chave, mat, df_meta, acc_oof, bal_oof)
+                ctx[f'stats_{chave}'] = st
+                lista_stats.append(st)
+                ctx[f'html_{chave}_originais'] = html_tabela_originais(df, df_meta)
+                ctx[f'html_{chave}_palavras'] = html_tabela_palavras(mat, termos, df_meta, decimais=dec)
 
-            # Estatísticas individuais de cada um dos 3 métodos
-            stats_vader = calcular_estatisticas_metodo(df_vader, 'VADER (Léxico + Calibração)', 'vader')
-            stats_bow = calcular_estatisticas_metodo(df_bow, 'Bag of Words (N-gramas 1,3)', 'bow')
-            stats_tfidf = calcular_estatisticas_metodo(
-                df_tfidf,
-                'TF-IDF + Trigramas + Sinais',
-                'tfidf',
-                acuracia_holdout=acc_val_tfidf,
-            )
+            ctx['lista_stats_metodos'] = lista_stats
 
-            context['stats_vader'] = stats_vader
-            context['stats_bow'] = stats_bow
-            context['stats_tfidf'] = stats_tfidf
-            context['lista_stats_metodos'] = [stats_vader, stats_bow, stats_tfidf]
-
-            # Tipo 1 de Tabela: Colunas Originais + Resultados
-            context['html_vader_originais'] = formatar_df_colunas_originais(df, df_vader, limite=50)
-            context['html_bow_originais'] = formatar_df_colunas_originais(df, df_bow, limite=50)
-            context['html_tfidf_originais'] = formatar_df_colunas_originais(df, df_tfidf, limite=50)
-
-            # Tipo 2 de Tabela: Palavras/N-gramas Únicos + Resultados
-            context['html_vader_palavras'] = formatar_df_palavras_unicas(df_vader, limite=50)
-            context['html_bow_palavras'] = formatar_df_palavras_unicas(df_bow, limite=50)
-            context['html_tfidf_palavras'] = formatar_df_palavras_unicas(df_tfidf, limite=50)
-
-    return context
+    return ctx
 
 
 def analise_csv(request):
-    """View dedicada à análise exploratória e comparativa dos 3 métodos no CSV."""
     erro_csv = None
     fonte_dados = 'Banco de Dados (Avaliações Importadas)'
-    limite = int(request.GET.get('limite', 15000))
+    limite = int(request.POST.get('limite', request.GET.get('limite', 15000)))
 
     if request.method == 'POST' and request.FILES.get('arquivo_csv'):
         arquivo = request.FILES['arquivo_csv']
-        limite = int(request.POST.get('limite', 15000))
         try:
             df = pd.read_csv(arquivo)
             df.columns = [c.strip() for c in df.columns]
             faltantes = REQUIRED_COLUMNS - set(df.columns)
             if faltantes:
-                erro_csv = f"CSV inválido. Colunas obrigatórias ausentes: {', '.join(sorted(faltantes))}"
+                erro_csv = f"Colunas obrigatórias ausentes: {', '.join(sorted(faltantes))}"
                 df = pd.DataFrame()
             else:
                 df = df.head(limite)
-                fonte_dados = f"Arquivo enviado: {arquivo.name} (primeiras {len(df)} linhas)"
+                fonte_dados = f"Arquivo enviado: {arquivo.name} ({len(df)} linhas)"
         except Exception as exc:
-            erro_csv = f"Erro ao processar o arquivo CSV: {exc}"
+            erro_csv = f"Erro ao ler CSV: {exc}"
             df = pd.DataFrame()
     else:
-        livros_qs = Avaliacao.objects.all().values()[:limite]
-        df = pd.DataFrame(list(livros_qs))
+        df = pd.DataFrame(list(Avaliacao.objects.all().values()[:limite]))
 
     eda = gerar_analise_dados(df) if not df.empty else {}
-
     return render(
         request,
         'analise_csv.html',
-        {
-            'eda': eda,
-            'erro_csv': erro_csv,
-            'fonte_dados': fonte_dados,
-            'limite': limite,
-        },
+        {'eda': eda, 'erro_csv': erro_csv, 'fonte_dados': fonte_dados, 'limite': limite},
     )
 
 
 def exportar_csv(request, modelo):
-    """Permite baixar o CSV completo de palavras/N-gramas únicos gerado para cada método."""
-    filename = EXPORT_FILENAMES.get(modelo)
-    if not filename:
-        raise Http404('Modelo inválido.')
+    """Gera e transmite o CSV em streaming sob demanda direto da matriz esparsa."""
+    payload = CACHE_EXPORTACAO.get(modelo)
+    if not payload or modelo not in EXPORT_FILENAMES:
+        raise Http404('Execute a análise primeiro para gerar os dados de exportação.')
 
-    filepath = EXPORT_DIR / filename
-    if not filepath.exists():
-        raise Http404('Arquivo CSV ainda não foi gerado. Acesse a página de Análise de CSV primeiro.')
+    mat, terms, df_meta, dec = payload['matrix'], payload['terms'], payload['meta'], payload['decimais']
+    meta_cols = list(df_meta.columns)
+    meta_vals = df_meta.astype(str).values.tolist()
 
-    return FileResponse(
-        open(filepath, 'rb'),
-        as_attachment=True,
-        filename=filename,
-        content_type='text/csv; charset=utf-8',
-    )
+    def _escapar(val):
+        s = str(val)
+        if ',' in s or '"' in s or '\n' in s:
+            return '"' + s.replace('"', '""') + '"'
+        return s
+
+    def stream():
+        yield '\ufeff' + ','.join([_escapar(t) for t in terms] + [_escapar(c) for c in meta_cols]) + '\n'
+        zero_row = ['0'] * mat.shape[1]
+        fmt = f'{{:.{dec}f}}' if dec > 0 else None
+        buf = []
+
+        for r in range(mat.shape[0]):
+            row = zero_row.copy()
+            s, e = mat.indptr[r], mat.indptr[r + 1]
+            for idx, val in zip(mat.indices[s:e], mat.data[s:e]):
+                row[idx] = str(int(val)) if dec == 0 else fmt.format(val)
+            buf.append(','.join(row) + ',' + ','.join(_escapar(v) for v in meta_vals[r]))
+            if len(buf) >= 250:
+                yield '\n'.join(buf) + '\n'
+                buf.clear()
+        if buf:
+            yield '\n'.join(buf) + '\n'
+
+    resp = StreamingHttpResponse(stream(), content_type='text/csv; charset=utf-8')
+    resp['Content-Disposition'] = f'attachment; filename="{EXPORT_FILENAMES[modelo]}"'
+    return resp
