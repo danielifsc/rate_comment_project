@@ -1,462 +1,140 @@
-{% load static %}
+{% extends 'base.html' %}
 
-<!DOCTYPE html>
-<html lang="pt-br">
-  <head>
-    <meta charset="UTF-8" />
-    <title>Avaliação de Comentários - VADER</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
+{% block title %}Análise de Texto Inserido{% endblock %}
 
-    <link href="{% static 'css/estilo.css' %}" rel="stylesheet">
-    <script src="{% static 'js/script.js' %}" defer></script>
-</head>
-  </head>
-  <body class="bg-light">
-    <div class="container py-5">
-      <h2 class="mb-4">Análise de Sentimento de Comentário (VADER)</h2>
+{% block content %}
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+    <div>
+      <h2 class="mb-1 fw-bold">Análise de Sentimento de Texto</h2>
+      <p class="text-muted mb-0">
+        Avalia o comentário original e após tokenização, stop words, lematização e stemming.
+      </p>
+    </div>
+    <a href="{% url 'app_core:analise_csv' %}" class="btn btn-outline-secondary">
+      Ir para Análise do CSV →
+    </a>
+  </div>
 
-      <!-- Formulário para digitação do comentário -->
-      <div class="card shadow-sm mb-4">
-        <div class="card-body">
-          <form method="POST">
-            {% csrf_token %}
-            <div class="mb-3">
-              <label for="comment_text" class="form-label fw-bold">Digite seu comentário sobre o livro:</label>
-              <textarea class="form-control" id="comment_text" name="comment_text" rows="4" placeholder="Ex: This book was absolutely amazing! Highly recommended." required>{{ comment }}</textarea>
+  <!-- Formulário -->
+  <div class="card card-modern mb-4">
+    <div class="card-body">
+      <form method="POST">
+        {% csrf_token %}
+        <div class="mb-3">
+          <label for="comment_text" class="form-label fw-semibold">Digite seu comentário sobre o livro:</label>
+          <textarea
+            class="form-control"
+            id="comment_text"
+            name="comment_text"
+            rows="4"
+            placeholder="Ex: This book was absolutely amazing! Highly recommended."
+            required
+          >{{ comment }}</textarea>
+        </div>
+        <div class="d-flex justify-content-end">
+          <button type="submit" class="btn btn-primary px-4">Analisar Sentimento</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  {% if result %}
+    <!-- Resultado Não Processado -->
+    <div class="card card-modern mb-4">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h6 class="mb-0 fw-bold text-primary">1. Resultado da Avaliação (Texto Original)</h6>
+        <span class="badge badge-pill-soft {% if result.sentiment_normal == 'Positivo' %}badge-soft-pos{% elif result.sentiment_normal == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
+          {{ result.sentiment_normal }}
+        </span>
+      </div>
+      <div class="card-body">
+        <p class="text-secondary mb-3">
+          <strong class="text-dark">Comentário analisado:</strong> "{{ result.original_text }}"
+        </p>
+        <div class="row text-center g-3">
+          <div class="col-6 col-md-3">
+            <div class="metric-tile">
+              <small class="text-muted d-block mb-1">Positivo</small>
+              <strong class="fs-5 text-success">{{ result.scores_normal.pos }}</strong>
             </div>
-            <button type="submit" class="btn btn-primary">Analisar Sentimento</button>
-          </form>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="metric-tile">
+              <small class="text-muted d-block mb-1">Neutro</small>
+              <strong class="fs-5 text-secondary">{{ result.scores_normal.neu }}</strong>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="metric-tile">
+              <small class="text-muted d-block mb-1">Negativo</small>
+              <strong class="fs-5 text-danger">{{ result.scores_normal.neg }}</strong>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="metric-tile-highlight">
+              <small class="opacity-75 d-block mb-1">Compound (Global)</small>
+              <strong class="fs-5">{{ result.scores_normal.compound }}</strong>
+            </div>
+          </div>
         </div>
       </div>
+    </div>
 
-      <!-- Exibição do Resultado -->
-      {% if result %}
-        <div class="card shadow-sm border-primary">
-          <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
-            <h5 class="mb-0">Resultado da Avaliação (Não Processado)</h5>
-            <span class="badge bg-light text-dark fs-6">{{ result.sentiment_normal }}</span>
-          </div>
-          <div class="card-body">
-            <p>
-              <strong>Comentário analisado:</strong> "{{ result.original_text }}"
-            </p>
-
-            <h6 class="mt-4">Detalhamento dos Scores do VADER:</h6>
-            <div class="row text-center mt-2">
-              <div class="col-md-3">
-                <div class="p-2 border rounded bg-light">
-                  <small class="text-muted d-block">Positivo</small>
-                  <strong>{{ result.scores_normal.pos }}</strong>
-                </div>
-              </div>
-              <div class="col-md-3">
-                <div class="p-2 border rounded bg-light">
-                  <small class="text-muted d-block">Neutro</small>
-                  <strong>{{ result.scores_normal.neu }}</strong>
-                </div>
-              </div>
-              <div class="col-md-3">
-                <div class="p-2 border rounded bg-light">
-                  <small class="text-muted d-block">Negativo</small>
-                  <strong>{{ result.scores_normal.neg }}</strong>
-                </div>
-              </div>
-              <div class="col-md-3">
-                <div class="p-2 border rounded bg-primary text-white">
-                  <small class="d-block">Compound (Global)</small>
-                  <strong>{{ result.scores_normal.compound }}</strong>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <br />
-
-        <div class="card shadow-sm border-primary">
-          <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
-            <h5 class="mb-0">Resultado da Avaliação (Processado)</h5>
-            <span class="badge bg-light text-dark fs-6">{{ result.sentiment_processado }}</span>
-          </div>
-          <div class="card-body">
-            <p>
-              <strong>Comentário processado:</strong> "{{ result.texto_limpo }}"
-            </p>
-            <h6 class="mt-4">Detalhamento dos Scores do VADER:</h6>
-
-            <div class="row text-center mt-2">
-              <div class="col-md-3">
-                <div class="p-2 border rounded bg-light">
-                  <small class="text-muted d-block">Positivo</small>
-                  <strong>{{ result.scores_processado.pos }}</strong>
-                </div>
-              </div>
-              <div class="col-md-3">
-                <div class="p-2 border rounded bg-light">
-                  <small class="text-muted d-block">Neutro</small>
-                  <strong>{{ result.scores_processado.neu }}</strong>
-                </div>
-              </div>
-              <div class="col-md-3">
-                <div class="p-2 border rounded bg-light">
-                  <small class="text-muted d-block">Negativo</small>
-                  <strong>{{ result.scores_processado.neg }}</strong>
-                </div>
-              </div>
-              <div class="col-md-3">
-                <div class="p-2 border rounded bg-primary text-white">
-                  <small class="d-block">Compound (Global)</small>
-                  <strong>{{ result.scores_processado.compound }}</strong>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-        
-        <br>
-        <hr>
-
-
-      {% endif %}
-
-      <div class="card shadow-sm mt-4">
-        <div class="card-header bg-light d-flex justify-content-between align-items-center py-2">
-            <div class="d-flex align-items-center gap-3">
-            <span class="fw-bold small text-muted">DataFrames por Modelo</span>
-            
-            <!-- Abas de Navegação -->
-            <ul class="nav nav-pills nav-fill small" id="modelosTab" role="tablist">
-                <li class="nav-item" role="presentation">
-                <button class="nav-link active py-1 px-3" id="vader-tab" data-bs-toggle="tab" data-bs-target="#vader-pane" type="button" role="tab">
-                    VADER
-                </button>
-                </li>
-                <li class="nav-item" role="presentation">
-                <button class="nav-link py-1 px-3" id="bow-tab" data-bs-toggle="tab" data-bs-target="#bow-pane" type="button" role="tab">
-                    Bag of Words
-                </button>
-                </li>
-                <li class="nav-item" role="presentation">
-                <button class="nav-link py-1 px-3" id="tfidf-tab" data-bs-toggle="tab" data-bs-target="#tfidf-pane" type="button" role="tab">
-                    TF-IDF
-                </button>
-                </li>
-            </ul>
-            </div>
-
-            <button type="button" id="toggleTextBtn" class="btn btn-sm btn-outline-secondary">
-            🔍 Expandir Texto Completo
-            </button>
-        </div>
-
-        <div class="card-body p-2">
-            <div class="tab-content" id="modelosTabContent">
-            
-            <!-- Aba 1: VADER -->
-            <div class="tab-pane fade show active" id="vader-pane" role="tabpanel" tabindex="0">
-                <div class="jupyter-output table-responsive">{{ eda.html_vader|safe }}</div>
-            </div>
-
-            <!-- Aba 2: Bag of Words -->
-            <div class="tab-pane fade" id="bow-pane" role="tabpanel" tabindex="0">
-                {% if eda.html_bow %}
-                <div class="jupyter-output table-responsive">{{ eda.html_bow|safe }}</div>
-                {% else %}
-                <p class="text-muted text-center my-3">Dados insuficientes para treinar o modelo Bag of Words.</p>
-                {% endif %}
-            </div>
-
-            <!-- Aba 3: TF-IDF -->
-            <div class="tab-pane fade" id="tfidf-pane" role="tabpanel" tabindex="0">
-                {% if eda.html_tfidf %}
-                <div class="jupyter-output table-responsive">{{ eda.html_tfidf|safe }}</div>
-                {% else %}
-                <p class="text-muted text-center my-3">Dados insuficientes para treinar o modelo TF-IDF.</p>
-                {% endif %}
-            </div>
-
-            </div>
-        </div>
-</div>
-
-     <!-- Seção: Dashboard de Análise Exploratória -->
-      <div class="container my-5">
-          <h2 class="mb-4 fw-bold text-dark border-bottom pb-2">📊 Amazon Book Rating - Análise Completa</h2>
-
-          <!-- BLOCO 1: DIMENSÕES E QUALIDADE (Cards Horizontais) -->
-          <div class="card shadow-sm border-0 mb-4 bg-light">
-              <div class="card-body">
-                  <div class="row align-items-center">
-                      <div class="col-md-4 border-end">
-                          <h5 class="fw-bold mb-3">1. Dimensões do Dataset</h5>
-                          <div class="d-flex justify-content-between mb-2 border-bottom pb-1">
-                              <span class="text-muted">Linhas (Avaliações):</span>
-                              <strong class="text-dark">{{ eda.total_linhas }}</strong>
-                          </div>
-                          <div class="d-flex justify-content-between mb-2 border-bottom pb-1">
-                              <span class="text-muted">Colunas:</span>
-                              <strong class="text-dark">{{ eda.total_colunas }}</strong>
-                          </div>
-                          <div class="d-flex justify-content-between">
-                              <span class="text-muted">Livros Únicos:</span>
-                              <strong class="text-dark">{{ eda.livros_unicos }}</strong>
-                          </div>
-                      </div>
-                      
-                      <div class="col-md-8 ps-md-4 pt-3 pt-md-0">
-                          <h5 class="fw-bold mb-3">2. Qualidade dos Dados</h5>
-                          <div class="d-flex flex-column gap-2">
-                              <div class="d-flex align-items-start">
-                                  <strong class="me-2" style="min-width: 100px;">Nulos:</strong>
-                                  <div>
-                                      {% for item in eda.dados_faltantes %}
-                                          <span class="badge bg-danger me-1 mb-1">{{ item.coluna }}: {{ item.qtd }} ({{ item.prop }}%)</span>
-                                      {% empty %}
-                                          <span class="badge bg-success">Nenhum dado faltante</span>
-                                      {% endfor %}
-                                  </div>
-                              </div>
-                              <div class="d-flex align-items-start">
-                                  <strong class="me-2" style="min-width: 100px;">Tipos:</strong>
-                                  <p class="mb-0 small text-muted lh-sm">
-                                      {% for item in eda.tipos_dados %}
-                                          <span class="me-2"><strong>{{ item.coluna }}</strong>: {{ item.tipo }} |</span> 
-                                      {% endfor %}
-                                  </p>
-                              </div>
-                          </div>
-                      </div>
-                  </div>
-              </div>
-          </div>
-
-          <!-- BLOCO 2: ESTATÍSTICAS PRINCIPAIS (Cards Horizontais em Grid) -->
-          <div class="row g-3 mb-4">
-              <div class="col-md-6">
-                  <div class="card bg-primary text-white border-0 shadow-sm h-100">
-                      <div class="card-body d-flex justify-content-between align-items-center">
-                          <div>
-                              <h6 class="opacity-75 mb-1 text-uppercase">Preço Médio</h6>
-                              <small>Livros gratuitos: {{ eda.livros_preco_zero }}</small>
-                          </div>
-                          <h2 class="fw-bold mb-0">${{ eda.preco_medio }}</h2>
-                      </div>
-                  </div>
-              </div>
-              <div class="col-md-6">
-                  <div class="card bg-success text-white border-0 shadow-sm h-100">
-                      <div class="card-body d-flex justify-content-between align-items-center">
-                          <div style="max-width: 70%;">
-                              <h6 class="opacity-75 mb-1 text-uppercase">Livro Mais Caro</h6>
-                              <h5 class="fw-bold mb-0 text-truncate" title="{{ eda.livro_mais_caro }}">{{ eda.livro_mais_caro }}</h5>
-                          </div>
-                          <h3 class="fw-bold mb-0 text-end">${{ eda.preco_mais_caro }}</h3>
-                      </div>
-                  </div>
-              </div>
-              <div class="col-md-6">
-                  <div class="card bg-info text-dark border-0 shadow-sm h-100">
-                      <div class="card-body d-flex justify-content-between align-items-center">
-                          <div>
-                              <h6 class="opacity-75 mb-1 text-uppercase">Estatísticas de Notas</h6>
-                              <small>Mediana: {{ eda.mediana_notas }} | Desvio: {{ eda.desvio_notas }}</small>
-                          </div>
-                          <h3 class="fw-bold mb-0">Média: {{ eda.media_notas }}</h3>
-                      </div>
-                  </div>
-              </div>
-              <div class="col-md-6">
-                  <div class="card bg-warning text-dark border-0 shadow-sm h-100">
-                      <div class="card-body d-flex justify-content-between align-items-center">
-                          <div>
-                              <h6 class="opacity-75 mb-1 text-uppercase">Avaliações por Livro</h6>
-                              <small>Média de contribuição</small>
-                          </div>
-                          <h2 class="fw-bold mb-0">{{ eda.media_avals_por_livro }}</h2>
-                      </div>
-                  </div>
-              </div>
-          </div>
-
-          <!-- BLOCO 3: INSIGHTS (Lista Horizontal) -->
-          <div class="card shadow-sm border-0 mb-4">
-              <div class="card-header bg-white fw-bold">🧠 Insights Analíticos</div>
-              <div class="list-group list-group-flush">
-                  <div class="list-group-item d-flex align-items-center py-3">
-                      <strong class="me-3 text-primary" style="min-width: 150px;">3. Colunas Relevantes:</strong>
-                      <span class="text-muted small">{{ eda.analise_colunas }}</span>
-                  </div>
-                  <div class="list-group-item d-flex align-items-center py-3">
-                      <strong class="me-3 text-primary" style="min-width: 150px;">Padrão de Usuários:</strong>
-                      <span class="text-muted small">{{ eda.padrao_usuarios }}</span>
-                  </div>
-                  <div class="list-group-item d-flex align-items-center py-3">
-                      <strong class="me-3 text-primary" style="min-width: 150px;">Preço vs Nota:</strong>
-                      <span class="text-muted small">Correlação: {{ eda.correlacao_preco_nota }} — {{ eda.analise_correlacao }}</span>
-                  </div>
-                  <div class="list-group-item d-flex align-items-center py-3">
-                      <strong class="me-3 text-primary" style="min-width: 150px;">Sentimento:</strong>
-                      <span class="text-muted small">{{ eda.comentario_sentimento }}</span>
-                  </div>
-              </div>
-          </div>
-
-          <!-- BLOCO 4: RANKINGS E AVALIAÇÕES ÚTEIS (Linhas Horizontais) -->
-          <div class="row g-4 mb-4">
-              <div class="col-lg-6">
-                  <div class="card shadow-sm border-0 h-100">
-                      <div class="card-header bg-white fw-bold d-flex justify-content-between">
-                          <span>🏆 Top 10 Livros</span>
-                          <span>Avaliações</span>
-                      </div>
-                      <div class="list-group list-group-flush small">
-                          {% for livro in eda.top_10_livros %}
-                              <div class="list-group-item d-flex justify-content-between align-items-center border-bottom-0">
-                                  <span class="text-truncate" style="max-width: 85%;">{{ forloop.counter }}. {{ livro.titulo }}</span>
-                                  <span class="badge bg-primary rounded-pill">{{ livro.qtd_avaliacoes }}</span>
-                              </div>
-                          {% endfor %}
-                      </div>
-                  </div>
-              </div>
-
-              <div class="col-lg-6">
-                  <div class="card shadow-sm border-0 h-100">
-                      <div class="card-header bg-white fw-bold d-flex justify-content-between">
-                          <span>👤 Top 10 Usuários</span>
-                          <span>Resenhas</span>
-                      </div>
-                      <div class="list-group list-group-flush small">
-                          {% for user in eda.top_10_users %}
-                              <div class="list-group-item d-flex justify-content-between align-items-center border-bottom-0">
-                                  <span class="text-truncate" style="max-width: 85%;">{{ forloop.counter }}. {{ user.usuario }}</span>
-                                  <span class="badge bg-secondary rounded-pill">{{ user.qtd }}</span>
-                              </div>
-                          {% endfor %}
-                      </div>
-                  </div>
-              </div>
-
-              <div class="col-12">
-                  <div class="card shadow-sm border-0">
-                      <div class="card-header bg-white fw-bold">⭐ Avaliações Mais Úteis</div>
-                      <div class="card-body p-0">
-                          <div class="list-group list-group-flush">
-                              {% for util in eda.avaliacoes_uteis %}
-                                  <div class="list-group-item py-3">
-                                      <div class="d-flex w-100 justify-content-between mb-1">
-                                          <strong class="text-dark">{{ util.titulo }}</strong>
-                                          <span class="badge bg-success">Útil para: {{ util.helpfulness }}</span>
-                                      </div>
-                                      <p class="mb-1 text-muted small">"{{ util.texto }}"</p>
-                                      <small class="text-warning fw-bold">Nota dada: {{ util.score }}</small>
-                                  </div>
-                              {% endfor %}
-                          </div>
-                      </div>
-                  </div>
-              </div>
-          </div>
-
-          <!-- BLOCO 5: VISUALIZAÇÕES (Duas colunas, imagens horizontais) -->
-          <h4 class="fw-bold mb-3 mt-5 border-bottom pb-2">📈 Visualizações Gráficas</h4>
-          <div class="row g-4">
-              <div class="col-md-6">
-                  <div class="card shadow-sm border-0 text-center p-3 h-100 d-flex flex-column align-items-center justify-content-center">
-                      <h6 class="fw-bold mb-3 text-muted">6 e 16. Distribuição das Notas</h6>
-                      {% if eda.grafico_notas %}
-                          <img src="data:image/png;base64,{{ eda.grafico_notas }}" class="img-fluid rounded">
-                      {% endif %}
-                  </div>
-              </div>
-              <div class="col-md-6">
-                  <div class="card shadow-sm border-0 text-center p-3 h-100 d-flex flex-column align-items-center justify-content-center">
-                      <h6 class="fw-bold mb-3 text-muted">7. Preço vs Nota (Scatter)</h6>
-                      {% if eda.grafico_scatter %}
-                          <img src="data:image/png;base64,{{ eda.grafico_scatter }}" class="img-fluid rounded">
-                      {% endif %}
-                  </div>
-              </div>
-              <div class="col-md-6">
-                  <div class="card shadow-sm border-0 text-center p-3 h-100 d-flex flex-column align-items-center justify-content-center">
-                      <h6 class="fw-bold mb-3 text-muted">17. Variação de Preço por Nota (Boxplot)</h6>
-                      {% if eda.grafico_boxplot %}
-                          <img src="data:image/png;base64,{{ eda.grafico_boxplot }}" class="img-fluid rounded">
-                      {% endif %}
-                  </div>
-              </div>
-              <div class="col-md-6">
-                  <div class="card shadow-sm border-0 text-center p-3 h-100 d-flex flex-column align-items-center justify-content-center">
-                      <h6 class="fw-bold mb-2 text-muted">8 e 20. Evolução Temporal</h6>
-                      <div class="small text-muted mb-2">Meses de Pico: 
-                          {% for mes in eda.meses_pico %} 
-                              <span class="badge bg-light text-dark border">{{ mes.periodo }} ({{ mes.qtd }})</span> 
-                          {% endfor %}
-                      </div>
-                      {% if eda.grafico_temporal %}
-                          <img src="data:image/png;base64,{{ eda.grafico_temporal }}" class="img-fluid rounded">
-                      {% endif %}
-                  </div>
-              </div>
-              <div class="col-12">
-                  <div class="card shadow-sm border-0 text-center p-3">
-                      <h6 class="fw-bold mb-3 text-muted">22. Nuvem de Palavras (Termos Frequentes)</h6>
-                      {% if eda.grafico_nuvem %}
-                          <img src="data:image/png;base64,{{ eda.grafico_nuvem }}" class="img-fluid rounded" style="max-height: 350px; object-fit: contain;">
-                      {% else %}
-                          <p class="text-muted my-4">Textos insuficientes para gerar a nuvem.</p>
-                      {% endif %}
-                  </div>
-              </div>
-          </div>
-          <!-- NOVO CARD: ANÁLISE GLOBAL DE SENTIMENTOS (NLP) -->
-          <div class="col-12 mb-4">
-              <div class="card shadow-sm border-0 bg-white">
-                  <div class="card-header bg-light border-bottom py-2 d-flex justify-content-between align-items-center">
-                      <span class="fw-bold text-secondary small">🤖 Análise Global de Sentimentos (NLP / VADER)</span>
-                      <span class="badge bg-white text-dark border fw-normal">Dataset Mapeado</span>
-                  </div>
-                  <div class="card-body p-3">
-                      <div class="row align-items-center g-3">
-                          
-                          <!-- Distribuição das categorias (Positivas, Neutras, Negativas) -->
-                          <div class="col-md-7 border-end">
-                              <small class="text-uppercase fw-semibold text-muted d-block mb-2">Distribuição de Avaliações</small>
-                              <div class="d-flex flex-wrap gap-2">
-                                  <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 fs-6">
-                                      🟢 Positivas: <strong>{{ eda.total_positivas|default:"0" }}</strong>
-                                  </span>
-                                  <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-3 py-2 fs-6">
-                                      ⚪ Neutras: <strong>{{ eda.total_neutras|default:"0" }}</strong>
-                                  </span>
-                                  <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-3 py-2 fs-6">
-                                      🔴 Negativas: <strong>{{ eda.total_negativas|default:"0" }}</strong>
-                                  </span>
-                              </div>
-                          </div>
-
-                          <!-- Métricas Consolidadas (Compound & Classificação) -->
-                          <div class="col-md-5 ps-md-4">
-                              <div class="d-flex justify-content-between align-items-center">
-                                  <div>
-                                      <small class="text-uppercase fw-semibold text-muted d-block mb-1">Média do Compound Score</small>
-                                      <span class="fs-4 fw-bold text-dark">{{ eda.media_compound|default:"0.0000" }}</span>
-                                  </div>
-                                  <div class="text-end">
-                                      <small class="text-uppercase fw-semibold text-muted d-block mb-1">Classificação Geral</small>
-                                      <span class="badge bg-dark text-white px-3 py-2 fs-6">{{ eda.sentimento_geral_rotulo|default:"Neutra ⚪" }}</span>
-                                  </div>
-                              </div>
-                          </div>
-
-                      </div>
-                  </div>
-              </div>
-          </div>
-
+    <!-- Resultado Processado -->
+    <div class="card card-modern mb-4">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h6 class="mb-0 fw-bold text-success">2. Resultado Pós-Processamento (Palavras Únicas)</h6>
+        <span class="badge badge-pill-soft {% if result.sentiment_processado == 'Positivo' %}badge-soft-pos{% elif result.sentiment_processado == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
+          {{ result.sentiment_processado }}
+        </span>
       </div>
-</div>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script href="{% static 'js/script.js' %}"></script>
-  </body>
-</html>
+      <div class="card-body">
+        <p class="mb-3">
+          <strong>Radicais extraídos:</strong> <code>{{ result.texto_limpo }}</code>
+        </p>
+
+        <h6 class="fw-bold text-secondary small text-uppercase mb-2">Comparativo nos 3 Métodos</h6>
+        <div class="row text-center g-3 mb-4">
+          <div class="col-md-4">
+            <div class="metric-tile">
+              <small class="text-muted text-uppercase d-block mb-1">VADER</small>
+              <strong class="fs-4 d-block mb-1">{{ result.comparativo_metodos.vader.score }}</strong>
+              <span class="badge badge-pill-soft {% if result.comparativo_metodos.vader.rotulo == 'Positivo' %}badge-soft-pos{% elif result.comparativo_metodos.vader.rotulo == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
+                {{ result.comparativo_metodos.vader.rotulo }}
+              </span>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="metric-tile">
+              <small class="text-muted text-uppercase d-block mb-1">Bag of Words</small>
+              <strong class="fs-4 d-block mb-1">{{ result.comparativo_metodos.bow.score }}</strong>
+              <span class="badge badge-pill-soft {% if result.comparativo_metodos.bow.rotulo == 'Positivo' %}badge-soft-pos{% elif result.comparativo_metodos.bow.rotulo == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
+                {{ result.comparativo_metodos.bow.rotulo }}
+              </span>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="metric-tile">
+              <small class="text-muted text-uppercase d-block mb-1">TF-IDF + Bigramas</small>
+              <strong class="fs-4 d-block mb-1">{{ result.comparativo_metodos.tfidf.score }}</strong>
+              <span class="badge badge-pill-soft {% if result.comparativo_metodos.tfidf.rotulo == 'Positivo' %}badge-soft-pos{% elif result.comparativo_metodos.tfidf.rotulo == 'Negativo' %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
+                {{ result.comparativo_metodos.tfidf.rotulo }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {% if result.palavras_detalhes %}
+          <h6 class="fw-bold text-secondary small text-uppercase mb-2">Palavras Únicas e Polaridade Léxica</h6>
+          <div class="d-flex flex-wrap gap-2">
+            {% for item in result.palavras_detalhes %}
+              <span class="badge badge-pill-soft {% if item.polaridade > 0 %}badge-soft-pos{% elif item.polaridade < 0 %}badge-soft-neg{% else %}badge-soft-neu{% endif %}">
+                {{ item.palavra }} ({{ item.polaridade }})
+              </span>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  {% endif %}
+{% endblock %}

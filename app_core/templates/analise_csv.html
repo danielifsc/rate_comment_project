@@ -1,0 +1,398 @@
+{% extends 'base.html' %}
+
+{% block title %}Análise do CSV - VADER, Bag of Words e TF-IDF{% endblock %}
+
+{% block content %}
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+    <div>
+      <h2 class="mb-1 fw-bold">📊 Análise do Dataset CSV (Amazon Books)</h2>
+      <small class="text-muted">Fonte ativa: <strong class="text-dark">{{ fonte_dados }}</strong></small>
+    </div>
+    <a href="{% url 'app_core:home' %}" class="btn btn-outline-secondary">
+      ← Voltar para Análise de Texto
+    </a>
+  </div>
+
+  <!-- Formulário opcional para enviar outro CSV ou ajustar limite -->
+  <div class="card card-modern mb-4">
+    <div class="card-body">
+      <form method="POST" enctype="multipart/form-data" class="row g-3 align-items-end">
+        {% csrf_token %}
+        <div class="col-md-6">
+          <label for="arquivo_csv" class="form-label fw-semibold">Carregar outro arquivo CSV (opcional):</label>
+          <input type="file" class="form-control" id="arquivo_csv" name="arquivo_csv" accept=".csv" />
+        </div>
+        <div class="col-md-3">
+          <label for="limite" class="form-label fw-semibold">Limite de avaliações:</label>
+          <input type="number" class="form-control" id="limite" name="limite" value="{{ limite }}" min="10" max="15000" />
+        </div>
+        <div class="col-md-3">
+          <button type="submit" class="btn btn-primary w-100">Processar Dataset</button>
+        </div>
+      </form>
+      {% if erro_csv %}
+        <div class="alert alert-danger rounded-3 mt-3 mb-0">{{ erro_csv }}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if eda.lista_stats_metodos %}
+    <!-- BLOCO COMPARATIVO DE ESTATÍSTICAS DOS 3 MÉTODOS -->
+    <div class="card card-modern mb-4">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span class="fw-bold">📈 Estatísticas Comparativas dos 3 Métodos (vs. review_score)</span>
+        <span class="badge badge-pill-soft badge-soft-brand">{{ eda.total_linhas }} avaliações</span>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-hover table-comparison align-middle text-center mb-0">
+            <thead>
+              <tr>
+                <th class="text-start">Método</th>
+                <th>Palavras Únicas</th>
+                <th>Positivos</th>
+                <th>Neutros</th>
+                <th>Negativos</th>
+                <th>Média Score</th>
+                <th>Mediana</th>
+                <th>Desvio Padrão</th>
+                <th>Min / Max</th>
+                <th>Acertos / Erros</th>
+                <th>Acurácia Geral</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for st in eda.lista_stats_metodos %}
+                <tr>
+                  <td class="text-start fw-bold">{{ st.nome }}</td>
+                  <td><span class="badge badge-pill-soft badge-soft-neu">{{ st.qtd_palavras_unicas }}</span></td>
+                  <td class="text-success fw-semibold">{{ st.positivos }} ({{ st.positivos_pct }}%)</td>
+                  <td class="text-secondary fw-semibold">{{ st.neutros }} ({{ st.neutros_pct }}%)</td>
+                  <td class="text-danger fw-semibold">{{ st.negativos }} ({{ st.negativos_pct }}%)</td>
+                  <td><strong>{{ st.media_score }}</strong></td>
+                  <td>{{ st.mediana_score }}</td>
+                  <td>{{ st.desvio_score }}</td>
+                  <td><small class="text-muted">{{ st.min_score }} / {{ st.max_score }}</small></td>
+                  <td>
+                    <span class="text-success fw-bold">{{ st.corretos }}</span> /
+                    <span class="text-danger fw-bold">{{ st.incorretos }}</span>
+                  </td>
+                  <td>
+                    <span class="badge badge-pill-soft badge-soft-brand fs-6">{{ st.acuracia }}%</span>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ABAS POR MODELO: ESTATÍSTICA DETALHADA + 2 TIPOS DE TABELA + EXPORTAÇÃO CSV -->
+    <div class="card card-modern mb-5" id="jupyterContainer">
+      <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <ul class="nav nav-pills" id="modelosTab" role="tablist">
+          <li class="nav-item" role="presentation">
+            <button class="nav-link active fw-semibold" id="vader-tab" data-bs-toggle="tab" data-bs-target="#vader-pane" type="button" role="tab">
+              1. VADER ({{ eda.stats_vader.acuracia }}%)
+            </button>
+          </li>
+          <li class="nav-item" role="presentation">
+            <button class="nav-link fw-semibold" id="bow-tab" data-bs-toggle="tab" data-bs-target="#bow-pane" type="button" role="tab">
+              2. Bag of Words ({{ eda.stats_bow.acuracia }}%)
+            </button>
+          </li>
+          <li class="nav-item" role="presentation">
+            <button class="nav-link fw-semibold" id="tfidf-tab" data-bs-toggle="tab" data-bs-target="#tfidf-pane" type="button" role="tab">
+              3. TF-IDF + Bigramas ({{ eda.stats_tfidf.acuracia }}%{% if eda.stats_tfidf.acuracia_holdout %} | Val: {{ eda.stats_tfidf.acuracia_holdout }}%{% endif %})
+            </button>
+          </li>
+        </ul>
+
+        <button type="button" id="toggleTextBtn" class="btn btn-sm btn-outline-secondary">
+          🔍 Expandir Texto Completo
+        </button>
+      </div>
+
+      <div class="card-body">
+        <div class="tab-content" id="modelosTabContent">
+          <!-- ================= ABA 1: VADER ================= -->
+          <div class="tab-pane fade show active" id="vader-pane" role="tabpanel">
+            <div class="row g-2 mb-4 text-center">
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acurácia Geral</small>
+                  <strong class="text-primary fs-5">{{ eda.stats_vader.acuracia }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acerto Positivos</small>
+                  <strong class="text-success fs-5">{{ eda.stats_vader.acuracia_pos }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acerto Neutros</small>
+                  <strong class="text-secondary fs-5">{{ eda.stats_vader.acuracia_neu }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acerto Negativos</small>
+                  <strong class="text-danger fs-5">{{ eda.stats_vader.acuracia_neg }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Média / Mediana</small>
+                  <strong>{{ eda.stats_vader.media_score }} / {{ eda.stats_vader.mediana_score }}</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2 d-flex align-items-center">
+                <a href="{% url 'app_core:exportar_csv' 'vader' %}" class="btn btn-success w-100">
+                  📥 Exportar CSV VADER
+                </a>
+              </div>
+            </div>
+
+            <ul class="nav nav-tabs nav-tabs-modern small" role="tablist">
+              <li class="nav-item">
+                <button class="nav-link active fw-semibold" data-bs-toggle="tab" data-bs-target="#vader-tbl-orig" type="button">
+                  Tabela 1: Colunas Originais + Resultados
+                </button>
+              </li>
+              <li class="nav-item">
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#vader-tbl-palavras" type="button">
+                  Tabela 2: Palavras Únicas + Resultados (Exportável)
+                </button>
+              </li>
+            </ul>
+            <div class="tab-content pt-3">
+              <div class="tab-pane fade show active" id="vader-tbl-orig">
+                <div class="jupyter-output table-responsive">{{ eda.html_vader_originais|safe }}</div>
+              </div>
+              <div class="tab-pane fade" id="vader-tbl-palavras">
+                <small class="text-muted d-block mb-2">
+                  Exibindo as 15 palavras únicas mais frequentes na amostra. O arquivo CSV exportado contém todas as {{ eda.stats_vader.qtd_palavras_unicas }} palavras únicas.
+                </small>
+                <div class="jupyter-output table-responsive">{{ eda.html_vader_palavras|safe }}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ================= ABA 2: BAG OF WORDS ================= -->
+          <div class="tab-pane fade" id="bow-pane" role="tabpanel">
+            <div class="row g-2 mb-4 text-center">
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acurácia Geral</small>
+                  <strong class="text-primary fs-5">{{ eda.stats_bow.acuracia }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acerto Positivos</small>
+                  <strong class="text-success fs-5">{{ eda.stats_bow.acuracia_pos }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acerto Neutros</small>
+                  <strong class="text-secondary fs-5">{{ eda.stats_bow.acuracia_neu }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acerto Negativos</small>
+                  <strong class="text-danger fs-5">{{ eda.stats_bow.acuracia_neg }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Média / Mediana</small>
+                  <strong>{{ eda.stats_bow.media_score }} / {{ eda.stats_bow.mediana_score }}</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2 d-flex align-items-center">
+                <a href="{% url 'app_core:exportar_csv' 'bow' %}" class="btn btn-success w-100">
+                  📥 Exportar CSV BoW
+                </a>
+              </div>
+            </div>
+
+            <ul class="nav nav-tabs nav-tabs-modern small" role="tablist">
+              <li class="nav-item">
+                <button class="nav-link active fw-semibold" data-bs-toggle="tab" data-bs-target="#bow-tbl-orig" type="button">
+                  Tabela 1: Colunas Originais + Resultados
+                </button>
+              </li>
+              <li class="nav-item">
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#bow-tbl-palavras" type="button">
+                  Tabela 2: Palavras Únicas + Resultados (Exportável)
+                </button>
+              </li>
+            </ul>
+            <div class="tab-content pt-3">
+              <div class="tab-pane fade show active" id="bow-tbl-orig">
+                <div class="jupyter-output table-responsive">{{ eda.html_bow_originais|safe }}</div>
+              </div>
+              <div class="tab-pane fade" id="bow-tbl-palavras">
+                <small class="text-muted d-block mb-2">
+                  Exibindo as 15 palavras únicas mais frequentes na amostra. O arquivo CSV exportado contém todas as {{ eda.stats_bow.qtd_palavras_unicas }} palavras únicas.
+                </small>
+                <div class="jupyter-output table-responsive">{{ eda.html_bow_palavras|safe }}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ================= ABA 3: TF-IDF ================= -->
+          <div class="tab-pane fade" id="tfidf-pane" role="tabpanel">
+            <div class="row g-2 mb-4 text-center">
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acurácia Geral</small>
+                  <strong class="text-primary fs-5">{{ eda.stats_tfidf.acuracia }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acerto Positivos</small>
+                  <strong class="text-success fs-5">{{ eda.stats_tfidf.acuracia_pos }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acerto Neutros</small>
+                  <strong class="text-secondary fs-5">{{ eda.stats_tfidf.acuracia_neu }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Acerto Negativos</small>
+                  <strong class="text-danger fs-5">{{ eda.stats_tfidf.acuracia_neg }}%</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="metric-tile">
+                  <small class="text-muted d-block">Média / Mediana</small>
+                  <strong>{{ eda.stats_tfidf.media_score }} / {{ eda.stats_tfidf.mediana_score }}</strong>
+                </div>
+              </div>
+              <div class="col-6 col-md-2 d-flex align-items-center">
+                <a href="{% url 'app_core:exportar_csv' 'tfidf' %}" class="btn btn-success w-100">
+                  📥 Exportar CSV TF-IDF
+                </a>
+              </div>
+            </div>
+
+            <ul class="nav nav-tabs nav-tabs-modern small" role="tablist">
+              <li class="nav-item">
+                <button class="nav-link active fw-semibold" data-bs-toggle="tab" data-bs-target="#tfidf-tbl-orig" type="button">
+                  Tabela 1: Colunas Originais + Resultados
+                </button>
+              </li>
+              <li class="nav-item">
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tfidf-tbl-palavras" type="button">
+                  Tabela 2: Palavras Únicas + Resultados (Exportável)
+                </button>
+              </li>
+            </ul>
+            <div class="tab-content pt-3">
+              <div class="tab-pane fade show active" id="tfidf-tbl-orig">
+                <div class="jupyter-output table-responsive">{{ eda.html_tfidf_originais|safe }}</div>
+              </div>
+              <div class="tab-pane fade" id="tfidf-tbl-palavras">
+                <small class="text-muted d-block mb-2">
+                  Exibindo as 15 palavras únicas mais frequentes na amostra. O arquivo CSV exportado contém todas as {{ eda.stats_tfidf.qtd_palavras_unicas }} palavras únicas.
+                </small>
+                <div class="jupyter-output table-responsive">{{ eda.html_tfidf_palavras|safe }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- DASHBOARD DE ANÁLISE EXPLORATÓRIA (EDA) -->
+    <h4 class="mb-3 fw-bold">📌 Análise Exploratória do Dataset</h4>
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-md-3">
+        <div class="eda-kpi-card eda-kpi-blue">
+          <small class="text-uppercase fw-semibold opacity-75">Preço Médio</small>
+          <h3 class="fw-bold my-1">${{ eda.preco_medio }}</h3>
+          <small>Gratuitos: {{ eda.livros_preco_zero }}</small>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="eda-kpi-card eda-kpi-green">
+          <small class="text-uppercase fw-semibold opacity-75">Livro Mais Caro</small>
+          <h3 class="fw-bold my-1">${{ eda.preco_mais_caro }}</h3>
+          <small class="d-block text-truncate" title="{{ eda.livro_mais_caro }}">{{ eda.livro_mais_caro }}</small>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="eda-kpi-card eda-kpi-cyan">
+          <small class="text-uppercase fw-semibold opacity-75">Média de Notas</small>
+          <h3 class="fw-bold my-1">{{ eda.media_notas }}</h3>
+          <small>Mediana: {{ eda.mediana_notas }} | DP: {{ eda.desvio_notas }}</small>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="eda-kpi-card eda-kpi-amber">
+          <small class="text-uppercase fw-semibold opacity-75">Livros Únicos</small>
+          <h3 class="fw-bold my-1">{{ eda.livros_unicos }}</h3>
+          <small>Média/livro: {{ eda.media_avals_por_livro }}</small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Gráficos -->
+    <div class="row g-4 mb-4">
+      <div class="col-md-6">
+        <div class="card card-modern text-center p-3 h-100">
+          <h6 class="fw-bold mb-3 text-secondary">Distribuição das Notas</h6>
+          {% if eda.grafico_notas %}
+            <img src="data:image/png;base64,{{ eda.grafico_notas }}" class="img-fluid rounded-3" />
+          {% endif %}
+        </div>
+      </div>
+      <div class="col-md-6">
+        <div class="card card-modern text-center p-3 h-100">
+          <h6 class="fw-bold mb-3 text-secondary">Preço vs Nota (Scatter)</h6>
+          {% if eda.grafico_scatter %}
+            <img src="data:image/png;base64,{{ eda.grafico_scatter }}" class="img-fluid rounded-3" />
+          {% endif %}
+        </div>
+      </div>
+      <div class="col-md-6">
+        <div class="card card-modern text-center p-3 h-100">
+          <h6 class="fw-bold mb-3 text-secondary">Variação de Preço por Nota (Boxplot)</h6>
+          {% if eda.grafico_boxplot %}
+            <img src="data:image/png;base64,{{ eda.grafico_boxplot }}" class="img-fluid rounded-3" />
+          {% endif %}
+        </div>
+      </div>
+      <div class="col-md-6">
+        <div class="card card-modern text-center p-3 h-100">
+          <h6 class="fw-bold mb-3 text-secondary">Evolução Temporal</h6>
+          {% if eda.grafico_temporal %}
+            <img src="data:image/png;base64,{{ eda.grafico_temporal }}" class="img-fluid rounded-3" />
+          {% endif %}
+        </div>
+      </div>
+      <div class="col-12">
+        <div class="card card-modern text-center p-3">
+          <h6 class="fw-bold mb-3 text-secondary">Nuvem de Palavras</h6>
+          {% if eda.grafico_nuvem %}
+            <img src="data:image/png;base64,{{ eda.grafico_nuvem }}" class="img-fluid rounded-3" style="max-height: 350px; object-fit: contain;" />
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  {% else %}
+    <div class="alert alert-warning rounded-4 border-0 shadow-sm">
+      Nenhum registro encontrado no banco de dados. Importe um arquivo com <code>python manage.py import_books books-15k.csv</code> ou envie o CSV pelo formulário acima.
+    </div>
+  {% endif %}
+{% endblock %}

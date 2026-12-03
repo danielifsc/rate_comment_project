@@ -1,62 +1,446 @@
- .jupyter-output {
-     max-height: 450px;
-     overflow: auto;
-     border: 1px solid #e0e0e0;
-     border-radius: 4px;
-     background-color: #ffffff;
-     padding: 8px;
-     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
- }
+/* ==========================================================================
+   DESIGN SYSTEM & PALETA DE CORES (UI/UX)
+   ========================================================================== */
+:root {
+    --bg-page: #f4f7fb;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f8fafc;
+    --bg-hover: #f1f5f9;
 
- table.dataframe {
-     border: none !important;
-     border-collapse: collapse !important;
-     border-spacing: 0;
-     color: #000000;
-     font-size: 12px;
-     line-height: 1.4;
-     width: 100%;
-     margin: 0;
- }
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
 
- table.dataframe thead th {
-     border: none !important;
-     border-bottom: 1px solid #000000 !important;
-     vertical-align: bottom;
-     padding: 6px 10px;
-     background-color: #ffffff !important;
-     font-weight: 600;
-     text-align: left !important;
-     white-space: nowrap;
- }
+    --border-light: #e2e8f0;
+    --border-focus: #93c5fd;
 
- table.dataframe tbody td {
-     border: none !important;
-     vertical-align: top;
-     padding: 5px 10px;
-     text-align: left;
-     white-space: nowrap;
-     max-width: 300px;
-     overflow: hidden;
-     text-overflow: ellipsis;
- }
+    /* Cores principais e semânticas */
+    --brand-primary: #3b82f6;
+    --brand-primary-hover: #2563eb;
+    --brand-soft: #eff6ff;
 
- .full-text-mode table.dataframe tbody td {
-     white-space: normal !important;
-     word-wrap: break-word !important;
-     overflow: visible !important;
-     text-overflow: clip !important;
-     max-width: 450px;
- }
+    --pos-color: #059669;
+    --pos-bg: #ecfdf5;
+    --pos-border: #a7f3d0;
 
- table.dataframe tbody tr:nth-child(even) {
-     background-color: #f5f5f5;
- }
+    --neu-color: #475569;
+    --neu-bg: #f1f5f9;
+    --neu-border: #cbd5e1;
 
- table.dataframe tbody tr:nth-child(odd) {
-     background-color: #ffffff;
- }
+    --neg-color: #dc2626;
+    --neg-bg: #fef2f2;
+    --neg-border: #fecaca;
 
- table.dataframe tbody tr:hover {
-     background-color: #e8f0fe;
- }
+    /* Raios e sombras */
+    --radius-card: 16px;
+    --radius-inner: 12px;
+    --radius-input: 10px;
+    --radius-pill: 9999px;
+
+    --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.04);
+    --shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.06);
+}
+
+/* ==========================================================================
+   BASE & TIPOGRAFIA
+   ========================================================================== */
+body {
+    background-color: var(--bg-page) !important;
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+
+code {
+    background-color: var(--brand-soft);
+    color: var(--brand-primary-hover);
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 0.88em;
+}
+
+/* ==========================================================================
+   NAVBAR SUPERIOR
+   ========================================================================== */
+.navbar-modern {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding-top: 0.85rem;
+    padding-bottom: 0.85rem;
+}
+
+.navbar-modern .navbar-brand {
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-size: 1.15rem;
+}
+
+.navbar-modern .nav-link {
+    border-radius: var(--radius-pill);
+    padding: 0.45rem 1rem !important;
+    color: #cbd5e1 !important;
+    font-weight: 500;
+    font-size: 0.92rem;
+    transition: all 0.2s ease;
+}
+
+.navbar-modern .nav-link:hover {
+    color: #ffffff !important;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.navbar-modern .nav-link.active {
+    color: #ffffff !important;
+    background-color: var(--brand-primary);
+    font-weight: 600;
+    box-shadow: 0 2px 10px rgba(59, 130, 246, 0.35);
+}
+
+/* ==========================================================================
+   CARDS, FORMULÁRIOS E BOTÕES
+   ========================================================================== */
+.card-modern {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-light) !important;
+    border-radius: var(--radius-card) !important;
+    box-shadow: var(--shadow-sm);
+    transition: box-shadow 0.25s ease, transform 0.25s ease;
+    overflow: hidden;
+}
+
+.card-modern:hover {
+    box-shadow: var(--shadow-md);
+}
+
+.card-modern .card-header {
+    background-color: var(--bg-surface);
+    border-bottom: 1px solid var(--border-light);
+    padding: 1rem 1.25rem;
+}
+
+.card-modern .card-body {
+    padding: 1.35rem;
+}
+
+.form-control {
+    border-radius: var(--radius-input) !important;
+    border: 1px solid var(--border-light);
+    background-color: var(--bg-subtle);
+    padding: 0.65rem 0.9rem;
+    color: var(--text-primary);
+    transition: all 0.2s ease;
+}
+
+.form-control:focus {
+    background-color: #ffffff;
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.12);
+}
+
+.btn {
+    border-radius: var(--radius-input) !important;
+    font-weight: 600;
+    padding: 0.55rem 1.15rem;
+    transition: all 0.2s ease;
+}
+
+.btn-primary {
+    background-color: var(--brand-primary);
+    border-color: var(--brand-primary);
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.25);
+}
+
+.btn-primary:hover {
+    background-color: var(--brand-primary-hover);
+    border-color: var(--brand-primary-hover);
+    transform: translateY(-1px);
+}
+
+.btn-success {
+    background-color: var(--pos-color);
+    border-color: var(--pos-color);
+    box-shadow: 0 2px 8px rgba(5, 150, 105, 0.22);
+}
+
+.btn-success:hover {
+    background-color: #047857;
+    border-color: #047857;
+    transform: translateY(-1px);
+}
+
+.btn-outline-secondary {
+    border-color: var(--border-light);
+    color: var(--text-secondary);
+    background-color: #ffffff;
+}
+
+.btn-outline-secondary:hover {
+    background-color: var(--bg-hover);
+    border-color: #cbd5e1;
+    color: var(--text-primary);
+}
+
+/* ==========================================================================
+   TILES DE MÉTRICAS E BADGES SUAVES
+   ========================================================================== */
+.metric-tile {
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-inner);
+    padding: 0.95rem 0.75rem;
+    height: 100%;
+    transition: transform 0.2s ease, background-color 0.2s ease;
+}
+
+.metric-tile:hover {
+    background-color: #ffffff;
+    transform: translateY(-2px);
+}
+
+.metric-tile-highlight {
+    background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+    color: #ffffff;
+    border: none;
+    border-radius: var(--radius-inner);
+    padding: 0.95rem 0.75rem;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+}
+
+/* Badges semânticos suaves */
+.badge-pill-soft {
+    border-radius: var(--radius-pill) !important;
+    padding: 0.4em 0.85em;
+    font-weight: 600;
+    font-size: 0.82rem;
+    letter-spacing: 0.01em;
+}
+
+.badge-soft-pos {
+    background-color: var(--pos-bg);
+    color: var(--pos-color);
+    border: 1px solid var(--pos-border);
+}
+
+.badge-soft-neu {
+    background-color: var(--neu-bg);
+    color: var(--neu-color);
+    border: 1px solid var(--neu-border);
+}
+
+.badge-soft-neg {
+    background-color: var(--neg-bg);
+    color: var(--neg-color);
+    border: 1px solid var(--neg-border);
+}
+
+.badge-soft-brand {
+    background-color: var(--brand-soft);
+    color: var(--brand-primary-hover);
+    border: 1px solid #bfdbfe;
+}
+
+/* ==========================================================================
+   ABAS DE NAVEGAÇÃO (PILLS E SUB-ABAS)
+   ========================================================================== */
+#modelosTab {
+    background-color: var(--bg-subtle);
+    padding: 4px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-light);
+    gap: 4px;
+}
+
+#modelosTab .nav-link {
+    border-radius: var(--radius-pill) !important;
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+    padding: 0.45rem 1rem;
+    transition: all 0.2s ease;
+}
+
+#modelosTab .nav-link:hover {
+    color: var(--text-primary);
+    background-color: rgba(255, 255, 255, 0.7);
+}
+
+#modelosTab .nav-link.active {
+    background-color: var(--brand-primary);
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.3);
+}
+
+.nav-tabs-modern {
+    border-bottom: 1px solid var(--border-light);
+    gap: 6px;
+}
+
+.nav-tabs-modern .nav-link {
+    border: none !important;
+    border-bottom: 2px solid transparent !important;
+    color: var(--text-muted);
+    padding: 0.6rem 1rem;
+    border-radius: 8px 8px 0 0;
+    transition: all 0.2s ease;
+}
+
+.nav-tabs-modern .nav-link:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-subtle);
+}
+
+.nav-tabs-modern .nav-link.active {
+    color: var(--brand-primary-hover) !important;
+    background-color: var(--brand-soft) !important;
+    border-bottom: 2px solid var(--brand-primary) !important;
+}
+
+/* ==========================================================================
+   TABELA COMPARATIVA & DATAFRAMES (JUPYTER-OUTPUT)
+   ========================================================================== */
+.table-comparison thead th {
+    background-color: var(--bg-subtle);
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-weight: 700;
+    border-bottom: 1px solid var(--border-light);
+    padding: 0.85rem 0.75rem;
+}
+
+.table-comparison tbody td {
+    padding: 0.85rem 0.75rem;
+    border-color: var(--border-light);
+    font-size: 0.9rem;
+}
+
+.jupyter-output {
+    max-height: 460px;
+    overflow: auto;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-inner);
+    background-color: var(--bg-surface);
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+/* Barra de rolagem discreta */
+.jupyter-output::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+.jupyter-output::-webkit-scrollbar-track {
+    background: var(--bg-subtle);
+    border-radius: 8px;
+}
+
+.jupyter-output::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 8px;
+}
+
+.jupyter-output::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+}
+
+table.dataframe {
+    border: none !important;
+    border-collapse: separate !important;
+    border-spacing: 0;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    line-height: 1.5;
+    width: 100%;
+    margin: 0 !important;
+}
+
+table.dataframe thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    border: none !important;
+    border-bottom: 1px solid var(--border-light) !important;
+    background-color: var(--bg-subtle) !important;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    font-weight: 700;
+    padding: 10px 14px;
+    text-align: left !important;
+    white-space: nowrap;
+}
+
+table.dataframe tbody td {
+    border: none !important;
+    border-bottom: 1px solid #f1f5f9 !important;
+    vertical-align: middle;
+    padding: 9px 14px;
+    text-align: left;
+    white-space: nowrap;
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-primary);
+}
+
+.full-text-mode table.dataframe tbody td {
+    white-space: normal !important;
+    word-wrap: break-word !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    max-width: 440px;
+    vertical-align: top;
+}
+
+table.dataframe tbody tr:nth-child(even) {
+    background-color: #fafbfc;
+}
+
+table.dataframe tbody tr:nth-child(odd) {
+    background-color: #ffffff;
+}
+
+table.dataframe tbody tr:hover {
+    background-color: var(--brand-soft) !important;
+}
+
+/* ==========================================================================
+   CARDS DE ANÁLISE EXPLORATÓRIA (EDA)
+   ========================================================================== */
+.eda-kpi-card {
+    border-radius: var(--radius-card);
+    padding: 1.25rem;
+    border: 1px solid transparent;
+    box-shadow: var(--shadow-sm);
+    height: 100%;
+    transition: transform 0.2s ease;
+}
+
+.eda-kpi-card:hover {
+    transform: translateY(-2px);
+}
+
+.eda-kpi-blue {
+    background: linear-gradient(145deg, #eff6ff 0%, #dbeafe 100%);
+    border-color: #bfdbfe;
+    color: #1e3a8a;
+}
+
+.eda-kpi-green {
+    background: linear-gradient(145deg, #ecfdf5 0%, #d1fae5 100%);
+    border-color: #a7f3d0;
+    color: #064e3b;
+}
+
+.eda-kpi-cyan {
+    background: linear-gradient(145deg, #f0f9ff 0%, #e0f2fe 100%);
+    border-color: #bae6fd;
+    color: #0c4a6e;
+}
+
+.eda-kpi-amber {
+    background: linear-gradient(145deg, #fffbeb 0%, #fef3c7 100%);
+    border-color: #fde68a;
+    color: #78350f;
+}

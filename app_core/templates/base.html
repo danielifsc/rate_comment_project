@@ -1,0 +1,45 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="pt-br">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{% block title %}Análise de Sentimentos - Amazon Books{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link href="{% static 'css/estilo.css' %}" rel="stylesheet" />
+    <script src="{% static 'js/script.js' %}" defer></script>
+  </head>
+  <body>
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern shadow-sm sticky-top">
+      <div class="container">
+        <a class="navbar-brand d-flex align-items-center gap-2" href="{% url 'app_core:home' %}">
+          <span>📚</span>
+          <span>Amazon Reviews NLP</span>
+        </a>
+        <div class="navbar-nav ms-auto flex-row gap-2">
+          <a
+            class="nav-link {% if request.resolver_match.url_name == 'home' %}active{% endif %}"
+            href="{% url 'app_core:home' %}"
+          >
+            ✍️ Análise de Texto
+          </a>
+          <a
+            class="nav-link {% if request.resolver_match.url_name == 'analise_csv' %}active{% endif %}"
+            href="{% url 'app_core:analise_csv' %}"
+          >
+            📊 Análise do CSV
+          </a>
+        </div>
+      </div>
+    </nav>
+
+    <main class="container py-4">
+      {% block content %}{% endblock %}
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  </body>
+</html>
